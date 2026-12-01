@@ -29,6 +29,60 @@ def test_overdue_posts_raise_actionable_alert():
         assert "자동종료 누락 2건" in result["line"]
 
 
+def _age_item(url, age, threshold):
+    return {"url": url, "reason": f"age_after_{threshold}", "age_days": age, "threshold_days": threshold}
+
+
+def _write_report(td, items):
+    path = Path(td) / "report.json"
+    path.write_text(json.dumps({"summary": {"to_end": len(items)}, "to_end": items}), encoding="utf-8")
+    return path
+
+
+def test_posts_ending_today_are_not_a_miss():
+    """2026-12-01 회귀: 종료 작업보다 리포트가 먼저 돌아 오늘 종료일 7건(영상 15일째 6·피드 8일째 1)이 🚨 누락으로 잡혔다."""
+    items = [_age_item(f"https://example.com/v{i}", 15, 14) for i in range(6)] + [_age_item("https://example.com/feed", 8, 7)]
+    with tempfile.TemporaryDirectory() as td:
+        result = load_auto_end_watchdog(_write_report(td, items))
+    assert result["ok"] is True
+    assert result["count"] == 0
+    assert result["items"] == []
+    assert result["ends_today"] == 7
+    assert "자동종료 누락 0건" in result["line"]
+    assert "🚨" not in result["line"]
+    assert "오늘이 종료일인 7건" in result["line"]
+
+
+def test_overdue_and_dateless_reasons_still_alert():
+    """어제 이미 종료됐어야 할 글(16일째)·캡션 키워드처럼 날짜와 무관한 사유는 그대로 누락이다."""
+    overdue = _age_item("https://example.com/overdue", 16, 14)
+    caption = {"url": "https://example.com/caption", "reason": "caption_keyword", "age_days": None, "threshold_days": None}
+    # 나이 정보가 붙어 있어도 나이 규칙(age_after_*)이 아닌 사유는 '오늘 종료'로 빼지 않는다.
+    caption_aged = {"url": "https://example.com/caption-aged", "reason": "caption_keyword", "age_days": 15, "threshold_days": 14}
+    today = _age_item("https://example.com/today", 15, 14)
+    with tempfile.TemporaryDirectory() as td:
+        result = load_auto_end_watchdog(_write_report(td, [overdue, today, caption, caption_aged]))
+    assert result["ok"] is False
+    assert result["count"] == 3
+    assert [i["url"] for i in result["items"]] == [
+        "https://example.com/overdue", "https://example.com/caption", "https://example.com/caption-aged"]
+    assert result["ends_today"] == 1
+    assert "자동종료 누락 3건" in result["line"]
+
+
+def test_ends_today_needs_complete_age_fields():
+    """나이 정보가 비거나 깨진 항목은 '오늘 종료'로 추정해 빼지 않는다(누락을 삼키지 않게)."""
+    broken = [
+        {"url": "a", "reason": "age_after_14", "age_days": None, "threshold_days": 14},
+        {"url": "b", "reason": "age_after_14", "age_days": "x", "threshold_days": 14},
+        {"url": "c", "reason": "age_after_14"},
+    ]
+    with tempfile.TemporaryDirectory() as td:
+        result = load_auto_end_watchdog(_write_report(td, broken))
+    assert result["count"] == 3
+    assert result["ends_today"] == 0
+
+
 def test_watchdog_failure_is_not_silent():
     result = load_auto_end_watchdog("missing.json", outcome="failure")
     assert result["ok"] is False
@@ -140,7 +194,7 @@ if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_") and callable(fn):
             fn()
-    print("daily_collect_report tests passed (watchdog 3 + 수집게이트/마커 9)")
+    print("daily_collect_report tests passed (watchdog 6 + 수집게이트/마커 9)")
 
 
 def _steps(check, decide, collector, marker):

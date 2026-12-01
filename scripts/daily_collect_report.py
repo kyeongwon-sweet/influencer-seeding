@@ -26,8 +26,26 @@ ENV_PATHS = [
 ]
 
 
+def _ends_today(item):
+    """나이 규칙으로 '오늘' 종료일이 된 글인가 — 아직 누락이 아니다.
+
+    2026-12-01 헛알림(7건): 일일 종료 작업(auto-end-reconcile, 00:17 KST 예약)은 GitHub 예약 지연으로
+    아침 7~12시에 도는 날이 많은데, 이 리포트가 먼저 돌면 오늘 종료일이 된 글이 전부 '누락'으로 잡혀
+    담당자를 🚨 태그했다. 오늘 종료일인 글은 종료 작업이 늦게라도 정리하고, 못 해도 오늘 밤 자정 수집
+    (run_monitoring, 기준일=KST 어제)이 수집 전에 같은 규칙으로 먼저 종료한다 → 데이터 손해 없음.
+    그래서 누락은 '어제 이미 종료됐어야 하는 글'만 센다(classify_auto_end: age > threshold 이면 종료 →
+    오늘 처음 대상이 된 글은 age == threshold + 1). 캡션 키워드 등 날짜와 무관한 사유는 그대로 센다.
+    """
+    if not str(item.get("reason") or "").startswith("age_after_"):
+        return False
+    try:
+        return int(item.get("age_days")) == int(item.get("threshold_days")) + 1
+    except (TypeError, ValueError):
+        return False
+
+
 def load_auto_end_watchdog(report_path, outcome="success"):
-    """독립 자동종료 검사 결과를 Slack 리포트용으로 정규화한다."""
+    """독립 자동종료 검사 결과를 Slack 리포트용으로 정규화한다(오늘 종료일인 글은 누락에서 뺀다)."""
     if outcome and outcome != "success":
         return {
             "ok": False,
@@ -48,14 +66,20 @@ def load_auto_end_watchdog(report_path, outcome="success"):
             "items": [],
             "error": type(exc).__name__,
         }
+    ends_today = sum(1 for item in items if _ends_today(item))
+    count = max(count - ends_today, 0)
     if count > 0:
         return {
             "ok": False,
             "count": count,
             "line": f"🚨 자동종료 누락 {count}건 — 일일 종료 작업 실패·지연 확인 필요",
-            "items": items,
+            "items": [item for item in items if not _ends_today(item)],
+            "ends_today": ends_today,
         }
-    return {"ok": True, "count": 0, "line": "자동종료 누락 0건", "items": []}
+    line = "자동종료 누락 0건"
+    if ends_today:
+        line += f" (오늘이 종료일인 {ends_today}건은 자동 정리 예정)"
+    return {"ok": True, "count": 0, "line": line, "items": [], "ends_today": ends_today}
 
 COLLECT_WORKFLOW = "cron-daily-collect.yml"
 COLLECTION_COMPLETE_STEP = "Collection completion marker"
