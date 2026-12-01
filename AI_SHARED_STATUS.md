@@ -1,5 +1,36 @@
 # AI Shared Status
 
+## 🟡 2026-12-01 [Claude 진단 완료(읽기 전용) → Codex 라이브 시트 55칸 텍스트 정리 대기] 연동시트 소재명 자모분리(NFD) 52칸 + 채널명 3칸 (사용자 "연동시트에서도 고쳐줘")
+- **무엇:** 맥에서 복사돼 한글 자모가 분리된(NFD) 칸 — 소재명(E) 52칸(5139~5768행 사이 52행), 채널명(C) 1칸(4577행 `박재원`) + 채널명 끝 공백/줄바꿈 2칸(5240 `맛도리월드 `, 5640 `unkadl`+줄바꿈). 화면 글자는 같지만 시트 검색·필터가 안 맞음.
+- **DB는 이미 정상:** 해당 글의 `sponsored_posts` 문자열은 NFC·공백 없음 확인(7건 표본, 12-01). 시트만 고치면 됨. 값의 의미는 안 바뀜(유니코드 정규화·앞뒤 공백 제거만).
+- **실행(Codex, 라이브 Apps Script 1회 실행 함수 — 행 번호 말고 링크 키로 매칭, 쓰기 직전 재확인):**
+```js
+function fixNfcTrim_20261201() {
+  const sh = getSheet_();
+  const hdr = sh.getRange(1, 1, 1, 5).getValues()[0];
+  if (String(hdr[2]).trim() !== "채널명" || String(hdr[4]).trim() !== "소재명") throw new Error("헤더 불일치: " + hdr.join("|"));
+  const E = new Set(["ig:DfE3saspFsP","ig:DfE3bkTu3RD","ig:DfEvh8eBM8x","ig:DfEulZLBqu8","ig:DfE391gzbyg","ig:DfEwOH-NrmT","ig:DfE4frzBhc1","ig:DfHoW1fBLZi","ig:DfHfchIOQ6f","ig:DfHe-EHvbPZ","ig:DfRj2cOBcte","ig:DfRb8b3Nd7v","ig:DfRcJDFp6xC","ig:DfRbs5QS8TC","ig:DfRftYGKviW","ig:DfRfjz6ABbQ","ig:DfRjmzJMtKX","ig:DfWojYEpGnw","ig:DfW3WIITzYs","ig:DfW3uAsh8vb","ig:DfW4LvfSJPO","ig:DfWv7-PALOt","ig:DfZV8oYzBhh","ig:DfZb5iaO3U9","ig:DfZOb2fRlZ2","ig:DfZcJL2KZvJ","ig:DfZcYszNAbf","ig:Dfb_Sj-PM9J","ig:Dfa2GmXzOGP","ig:DfbxGy8xjpg","ig:Dfbr9fHIL36","ig:Dfb_rPdp5_F","ig:DgM8KdFGgQs","ig:DgM8Vy_Eu9e","ig:DgMuXCjk8t1","ig:DgM6q4Dk7QN","ig:DgM6W_EEoSN","ig:DgM932DAamr","ig:DgM6LvcH36M","ig:DgM61DuEhZn","ig:DgM8ckKEjrL","ig:DgM6fuHkoif","ig:DgPiVbQkh22","ig:DgPTH6YGjp5","ig:DgPiiNHkn9p","ig:DgPith5oT9O","ig:DgPhEywknRj","ig:DgPTMXSIT_l","ig:DgPhQqyD5bQ","ig:DgPMpiTmZFH","ig:DgPi5l7lMn0","ig:DgPjEH3oJxf"]);
+  const C = new Set(["ig:DdV3rRLxcYM","ig:DfRR6_BSoYH","ig:DgCbNXUmb3O"]);
+  const start = CONFIG.DATA_START_ROW, n = sh.getLastRow() - start + 1;
+  const urls = sh.getRange(start, 2, n, 1).getValues();
+  let fixed = 0, skipped = 0;
+  urls.forEach((r, i) => {
+    const k = linkKey_(String(r[0] || "").trim()); if (!k) return;
+    const row = start + i;
+    [[E, 5, v => v.normalize("NFC")], [C, 3, v => v.normalize("NFC").trim()]].forEach(([set, col, fn]) => {
+      if (!set.has(k)) return;
+      if (linkKey_(String(sh.getRange(row, 2).getValue()).trim()) !== k) { skipped++; return; } // 행 밀림 방지
+      const cell = sh.getRange(row, col); const v = cell.getValue();
+      if (typeof v !== "string" || v === fn(v)) { skipped++; return; }
+      cell.setValue(fn(v)); fixed++;
+    });
+  });
+  Logger.log("fixed=" + fixed + " skipped=" + skipped); // 기대: fixed=55 (E 52 + C 3)
+}
+```
+- **완료 조건:** 실행 로그 `fixed=55` + 직후 CSV 재감사로 C~O열 NFD 0칸·채널명 앞뒤공백 0칸, 다른 열 변화 없음. 실행 뒤 함수는 지워도 됨.
+- **재발:** 소재명을 맥에서 복사해 붙이면 다시 생김(11-25 33칸 → 12-01 52칸). 근본 차단(입력 시 자동 NFC)은 별도 결정 — 지금은 정기 감사에서 개수만 감시.
+
 ## ✅ 2026-12-01 [Claude 배포 · 다음 리포트에서 확인 예정(미검증)] 자정 수집 리포트 '자동종료 누락' 헛알림 — 오늘 종료일인 글은 누락에서 제외 (사용자 "응")
 - **사고(12/01 09:36 KST):** 인지봇 자정 수집 알림이 "🚨 자동종료 누락 7건"으로 담당자 4명(이재원·김보나·김바다·권예원)을 태그했다. 7건 모두 오늘이 종료일이다(영상 15일째 6건·피드 8일째 1건: `p/DfzKNTXh-FG`·`p/DfzR30oRbyu`·`p/DfyW8TUuEvi`·`p/DfysWK8zULW`·`p/DfzBZe_NwfA`·`p/DgESw-mlcab`·틱톡 `@healing0315/photo/7708654227169529140`). 11/30치까지는 정상 수집됐다.
 - **원인:** 일일 종료 작업 `auto-end-reconcile.yml`(00:17·04:17 KST 예약)이 GitHub 예약 지연으로 지난주 첫 실행이 07:07~08:52 KST였고, 12/01은 09:45까지 돌지 않았다. 리포트(`injibot-daily-report.yml`, 09:33 dispatch)가 먼저 돌면서 오늘 종료 대상을 전부 누락으로 셌다.
