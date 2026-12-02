@@ -77,3 +77,17 @@ test("수식 감사가 열 상한 소진을 미리 경고한다", () => {
   assert.match(src, /header\.length >= LINKED_SHEET_COLUMN_WARN/);
   assert.match(src, /\[columnAlert, headerAlert, text\]\.filter\(Boolean\)\.join\("\\n\\n"\)/);
 });
+
+test("탭 제목은 항상 따옴표로 감싼다 — 공백·쉼표·대괄호 제목도 범위 파싱 오류가 나지 않게(2026-12-02 502)", async () => {
+  const { a1RangeFor } = await import("../lib/google-sheets.ts");
+  assert.equal(a1RangeFor("[세진, 지원]바이럴 정산", "A1:AZ100"), "'[세진, 지원]바이럴 정산'!A1:AZ100");
+  assert.equal(a1RangeFor("RD", "A1:ZZ"), "'RD'!A1:ZZ");
+  assert.equal(a1RangeFor("it's", "A1"), "'it''s'!A1");
+  const lib = readFileSync(join(ROOT, "lib", "google-sheets.ts"), "utf8");
+  assert.doesNotMatch(lib, /encodeURIComponent\(`\$\{title\}!/, "제목을 따옴표 없이 붙이는 범위 조립 금지");
+});
+
+test("linked-sheet-values: 비용 미리보기 실패가 응답 전체를 실패시키지 않는다", () => {
+  const route = readFileSync(join(ROOT, "app", "api", "ops", "linked-sheet-values", "route.ts"), "utf8");
+  assert.match(route, /COST_SOURCE_PREVIEWS\.map\(async \(\{ title, range \}\) => \{\s*try \{/);
+});

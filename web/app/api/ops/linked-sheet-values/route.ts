@@ -27,11 +27,15 @@ async function handler(req: NextRequest) {
       fetchSheetTabValues(SHEET_ID, SHEET_GID, SHEET_RANGE),
       fetchSheetTabValues(SHEET_ID, PRICING_GID, PRICING_RANGE),
       getSheetTitles(SHEET_ID),
-      Promise.all(COST_SOURCE_PREVIEWS.map(async ({ title, range }) => ({
-        title,
-        range,
-        values: await fetchSheetTabValuesByTitle(SHEET_ID, title, range),
-      }))),
+      // 비용 원천 미리보기는 부가 정보 — 탭 이름이 바뀌거나 없어져도 연동시트 값 응답 전체를 실패시키지 않는다
+      // (2026-12-02: 미리보기 탭 1개의 범위 오류로 이 라우트가 502 → 시트를 읽는 모든 자동 점검이 멈췄다).
+      Promise.all(COST_SOURCE_PREVIEWS.map(async ({ title, range }) => {
+        try {
+          return { title, range, values: await fetchSheetTabValuesByTitle(SHEET_ID, title, range) };
+        } catch (e) {
+          return { title, range, values: null, error: (e instanceof Error ? e.message : String(e)).slice(0, 300) };
+        }
+      })),
     ]);
     return NextResponse.json(
       {

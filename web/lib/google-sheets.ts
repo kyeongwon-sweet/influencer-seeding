@@ -105,6 +105,15 @@ export const LINKED_SHEET_FULL_RANGE = "A1:ZZ";
 export const LINKED_SHEET_MAX_COLUMNS = 702;          // ZZ
 export const LINKED_SHEET_COLUMN_WARN = 650;          // 소진 약 50일 전
 
+/**
+ * 탭 제목 + 셀 범위 → Sheets API A1 표기. 제목은 항상 작은따옴표로 감싸고 안의 '는 ''로 바꾼다.
+ * 공백·쉼표·대괄호가 든 제목(예: `[세진, 지원]바이럴 정산`)을 그대로 붙이면 "Unable to parse range" 400이
+ * 나서, 같은 응답에 묶인 연동시트 값까지 통째로 실패했다(2026-12-02 linked-sheet-values 502).
+ */
+export function a1RangeFor(title: string, a1Range: string): string {
+  return `'${String(title).replace(/'/g, "''")}'!${a1Range}`;
+}
+
 export async function fetchSheetTabValues(
   spreadsheetId: string,
   gid: number,
@@ -112,7 +121,7 @@ export async function fetchSheetTabValues(
 ): Promise<(string | number | null)[][]> {
   const title = await getSheetTitleByGid(spreadsheetId, gid);
   const token = await getAccessToken();
-  const range = encodeURIComponent(`${title}!${a1Range}`);
+  const range = encodeURIComponent(a1RangeFor(title, a1Range));
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING`;
   const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
   if (!res.ok) throw new Error(`시트 값 조회 실패 (${res.status}): ${await res.text()}`);
@@ -130,7 +139,7 @@ export async function fetchSheetTabFormulas(
 ): Promise<(string | number | boolean | null)[][]> {
   const title = await getSheetTitleByGid(spreadsheetId, gid);
   const token = await getAccessToken();
-  const range = encodeURIComponent(`${title}!${a1Range}`);
+  const range = encodeURIComponent(a1RangeFor(title, a1Range));
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}?valueRenderOption=FORMULA&dateTimeRenderOption=FORMATTED_STRING`;
   const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
   if (!res.ok) throw new Error(`시트 수식 조회 실패 (${res.status}): ${await res.text()}`);
@@ -155,7 +164,7 @@ export async function fetchSheetTabValuesByTitle(
   a1Range = "A1:AB200"
 ): Promise<(string | number | null)[][]> {
   const token = await getAccessToken();
-  const range = encodeURIComponent(`${title}!${a1Range}`);
+  const range = encodeURIComponent(a1RangeFor(title, a1Range));
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING`;
   const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
   if (!res.ok) throw new Error(`시트 값 조회 실패 (${res.status}): ${await res.text()}`);
