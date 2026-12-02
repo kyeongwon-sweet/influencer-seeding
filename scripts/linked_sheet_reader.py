@@ -36,7 +36,7 @@ def fetch_linked_sheet_payload(timeout: int = 120) -> dict[str, Any]:
     except urllib.error.HTTPError as e:
         # 서버가 사유를 JSON {"error": ...}로 준다(시트 API 오류 등). 상태코드만 남기면 원인을 못 찾는다(2026-12-02 502).
         try:
-            detail = str(json.loads(e.read().decode("utf-8", "replace")).get("error") or "")[:200]
+            detail = " ".join(str(json.loads(e.read().decode("utf-8", "replace")).get("error") or "").split())[:300]
         except Exception:  # noqa: BLE001
             detail = ""
         raise RuntimeError(f"Linked-sheet API HTTP {e.code}" + (f": {detail}" if detail else "")) from e
