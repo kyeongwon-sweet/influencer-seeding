@@ -74,3 +74,31 @@ test("09:40 보장 라우트가 Injibot과 감사 2종을 함께 확인한다", 
     /const WORKFLOWS = \[\s*"injibot-daily-report\.yml",\s*"formula-audit\.yml",\s*"invalid-creator-fields\.yml",\s*\] as const;/,
   );
 });
+
+test("늦은 감시: 전날 회차가 오늘 새벽에 밀려 돈 성공은 오늘 회차로 세지 않는다(12-02 사고)", async () => {
+  const { countSuccessSince } = await import("../lib/ensure-daily-audits.ts");
+  const since = "2026-12-02T11:00:00+09:00";
+  const runs = [
+    { createdAt: "2026-12-01T19:36:07Z", conclusion: "success" }, // 12-02 04:36 KST — 12-01 회차가 밀린 것
+    { createdAt: "2026-12-02T02:45:00Z", conclusion: "failure" }, // 11:45 KST 실패는 안 셈
+  ];
+  assert.equal(countSuccessSince(runs, since), 0);
+  assert.equal(countSuccessSince([...runs, { createdAt: "2026-12-02T02:46:00Z", conclusion: "success" }], since), 1);
+});
+
+test("늦은 감시: 깨운 건 조용히, 깨우기 실패만 알린다", async () => {
+  const { needsNotifyLate } = await import("../lib/ensure-daily-audits.ts");
+  const woke = { ...decideEnsure({ workflow: "exportstats-watchdog.yml", todaySuccess: 0 }), dispatched: true };
+  const failed = { ...decideEnsure({ workflow: "viral-caption-watchdog.yml", todaySuccess: 0 }), dispatched: false };
+  assert.equal(needsNotifyLate([woke], false), false);
+  assert.equal(needsNotifyLate([woke, failed], false), true);
+  assert.equal(needsNotifyLate([failed], true), false);
+});
+
+test("늦은 감시 세트 = exportStats·바이럴 캡션 감시, 라우트가 set=late로 고른다", async () => {
+  const { LATE_WORKFLOWS } = await import("../lib/ensure-daily-audits.ts");
+  assert.deepEqual([...LATE_WORKFLOWS], ["exportstats-watchdog.yml", "viral-caption-watchdog.yml"]);
+  const route = readFileSync(new URL("../app/api/ops/ensure-daily-audits/route.ts", import.meta.url), "utf8");
+  assert.match(route, /searchParams\.get\("set"\) === "late"/);
+  assert.match(route, /countSuccessSince/);
+});

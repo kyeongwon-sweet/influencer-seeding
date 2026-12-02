@@ -5,7 +5,16 @@ import { resolveGitHubActionsToken } from "@/lib/github-actions-auth";
 import { formatGitHubTokenExpiryMessage, getGitHubTokenExpiryFindings } from "@/lib/github-token-expiry";
 import { notifyBot } from "@/lib/slack";
 import { countTodaySuccess } from "@/lib/audit-fallback";
-import { decideEnsure, formatEnsureSummary, needsNotify, type EnsureAction } from "@/lib/ensure-daily-audits";
+import {
+  countSuccessSince,
+  decideEnsure,
+  formatEnsureSummary,
+  LATE_ROUND_START_KST,
+  LATE_WORKFLOWS,
+  needsNotify,
+  needsNotifyLate,
+  type EnsureAction,
+} from "@/lib/ensure-daily-audits";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -22,6 +31,10 @@ export const maxDuration = 60;
  * 중복 방지: 오늘 성공 실행이 있으면 skip(=GitHub cron이 제때 돌았으면 무동작).
  * 알림: 전부 skip이면 조용히, 하나라도 깨웠거나 실패했으면 Slack.
  * `?dry_run=1` 이면 판정만 한다.
+ *
+ * `?set=late`(2026-12-02): 11:45 전후 Apps Script가 부르는 **늦은 감시 세트**(exportStats·바이럴 캡션 감시).
+ *   오늘 11:00 KST 이후 시작된 성공만 '이미 돎'으로 센다(전날 회차가 새벽에 밀려 돈 것은 제외),
+ *   깨우는 건 매일 정상이라 조용히 — 깨우기 실패만 알린다.
  */
 const REPO = process.env.GITHUB_REPOSITORY || "kyeongwon-sweet/influencer-seeding";
 const WORKFLOWS = [
@@ -32,8 +45,8 @@ const WORKFLOWS = [
 /** dispatch 시 기본 브랜치. 워크플로가 default branch에만 있으므로 고정. */
 const REF = "main";
 
-/** 오늘(KST) 성공 실행 수. 조회 실패는 -1(호출측이 '실행 쪽으로' 판정). */
-async function todaySuccessCount(workflow: string, kdate: string): Promise<number> {
+/** 오늘(KST) 성공 실행 수(`sinceIso`가 있으면 그 시각 이후 시작된 성공 수). 조회 실패는 -1(호출측이 '실행 쪽으로' 판정). */
+async function todaySuccessCount(workflow: string, kdate: string, sinceIso?: string): Promise<number> {
   try {
     const url = `https://api.github.com/repos/${REPO}/actions/workflows/${workflow}/runs?status=success&per_page=20`;
     const headers: Record<string, string> = { Accept: "application/vnd.github+json", "User-Agent": "ensure-daily-audits" };
@@ -41,9 +54,14 @@ async function todaySuccessCount(workflow: string, kdate: string): Promise<numbe
     if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch(url, { headers, cache: "no-store" });
     if (!res.ok) return -1;
-    const json = (await res.json()) as { workflow_runs?: Array<{ updated_at: string; conclusion: string | null }> };
-    const runs = (json.workflow_runs ?? []).map((r) => ({ updatedAt: r.updated_at, conclusion: r.conclusion }));
-    return countTodaySuccess(runs, kdate);
+    const json = (await res.json()) as {
+      workflow_runs?: Array<{ created_at: string; updated_at: string; conclusion: string | null }>;
+    };
+    const list = json.workflow_runs ?? [];
+    if (sinceIso) {
+      return countSuccessSince(list.map((r) => ({ createdAt: r.created_at, conclusion: r.conclusion })), sinceIso);
+    }
+    return countTodaySuccess(list.map((r) => ({ updatedAt: r.updated_at, conclusion: r.conclusion })), kdate);
   } catch {
     return -1;
   }
@@ -82,11 +100,14 @@ async function handler(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const dryRun = req.nextUrl.searchParams.get("dry_run") === "1";
+  const late = req.nextUrl.searchParams.get("set") === "late";
   const kdate = todayKST();
+  const sinceIso = late ? `${kdate}T${LATE_ROUND_START_KST}:00+09:00` : undefined;
+  const workflows: readonly string[] = late ? LATE_WORKFLOWS : WORKFLOWS;
 
   const actions: Array<EnsureAction & { dispatched?: boolean; detail?: string }> = [];
-  for (const workflow of WORKFLOWS) {
-    const todaySuccess = await todaySuccessCount(workflow, kdate);
+  for (const workflow of workflows) {
+    const todaySuccess = await todaySuccessCount(workflow, kdate, sinceIso);
     const action = decideEnsure({ workflow, todaySuccess });
     if (action.act && !dryRun) {
       const r = await dispatchWorkflow(workflow);
@@ -97,15 +118,18 @@ async function handler(req: NextRequest) {
     }
   }
 
-  const text = formatEnsureSummary(actions, kdate, dryRun);
+  const summary = formatEnsureSummary(actions, kdate, dryRun);
+  const text = late ? summary.replace("[아침 자동화 보장]", "[오전 늦은 감시 보장]") : summary;
   const tokenExpiryFindings = getGitHubTokenExpiryFindings();
   const tokenExpiryText = formatGitHubTokenExpiryMessage(tokenExpiryFindings);
   const message = tokenExpiryText ? `${text}\n${tokenExpiryText}` : text;
-  if (needsNotify(actions) || tokenExpiryFindings.length > 0) await notifyBot(message).catch(() => {});
+  const notify = late ? needsNotifyLate(actions, dryRun) : needsNotify(actions);
+  if (notify || tokenExpiryFindings.length > 0) await notifyBot(message).catch(() => {});
   const allOk = actions.every((a) => !a.act || dryRun || a.dispatched);
   return NextResponse.json({
     ok: allOk,
     kdate,
+    set: late ? "late" : "morning",
     dryRun,
     actions,
     tokenExpiryFindings,

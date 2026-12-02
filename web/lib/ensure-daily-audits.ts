@@ -67,3 +67,34 @@ export function formatEnsureSummary(
 export function needsNotify(actions: Array<EnsureAction & { dispatched?: boolean }>): boolean {
   return actions.some((a) => a.act);
 }
+
+/**
+ * 오전 늦은 감시 보장(2026-12-02) — exportStats·바이럴 캡션 감시는 08시대 dailyAuto가 끝난 뒤(11시 이후)
+ * 돌아야 의미가 있다. GitHub 예약(11:30·11:40)은 11월 내내 7~10시간, 12-01엔 17시간 밀려 다음날 새벽에
+ * 돌았다(헛알림 사고). → Apps Script(11:45 전후)가 `?set=late`로 이 라우트를 불러 정시에 깨운다.
+ */
+export const LATE_WORKFLOWS = ["exportstats-watchdog.yml", "viral-caption-watchdog.yml"] as const;
+
+/** 늦은 감시의 '오늘 회차' 시작 시각(KST). 이 시각 전에 끝난 실행은 전날 회차가 밀려 돈 것이라 세지 않는다. */
+export const LATE_ROUND_START_KST = "11:00";
+
+/**
+ * `sinceIso` 이후에 **시작된** 성공 실행 수.
+ * 늦은 감시는 전날 회차가 오늘 새벽에 밀려 돌 수 있어(12-01 회차가 12-02 04:36 실행), '오늘 날짜 성공'으로
+ * 세면 오늘 회차를 건너뛰게 된다 → 오늘 회차 시작 시각 이후에 시작된 실행만 센다.
+ */
+export function countSuccessSince(
+  runs: Array<{ createdAt: string; conclusion: string | null }>,
+  sinceIso: string,
+): number {
+  const since = new Date(sinceIso).getTime();
+  return runs.filter((r) => r.conclusion === "success" && new Date(r.createdAt).getTime() >= since).length;
+}
+
+/**
+ * 늦은 감시 세트의 알림 기준: 깨우기 **실패**만 알린다.
+ * GitHub 예약은 매일 수시간 밀리므로 '깨웠다'는 매일 생기는 정상 동작이라 알리면 소음이 된다.
+ */
+export function needsNotifyLate(actions: Array<EnsureAction & { dispatched?: boolean }>, dryRun: boolean): boolean {
+  return !dryRun && actions.some((a) => a.act && a.dispatched === false);
+}

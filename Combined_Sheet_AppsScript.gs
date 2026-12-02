@@ -6663,6 +6663,35 @@ function installEnsureDailyAuditsTrigger() {
   safeAlert_("✅ 아침 감사 보장 트리거(매일 09:40 KST 전후)를 설치했습니다.\n수식·제작자감사 중 오늘 성공한 작업은 건너뜁니다.");
 }
 
+// 오전 늦은 감시 보장(2026-12-02): exportStats·바이럴 캡션 감시는 dailyAuto(08시대)가 끝난 11시 이후에 돌아야 한다.
+// GitHub 예약(11:30·11:40)이 매일 7~10시간, 12-01엔 17시간 밀려 다음날 새벽에 돌며 헛알림을 냈다.
+// → 구글 시간 트리거가 라우트(?set=late)를 불러, 오늘 11시 이후 아직 안 돈 감시만 GitHub에서 깨운다.
+function ensureLateAudits() {
+  const res = UrlFetchApp.fetch(CONFIG.ENSURE_DAILY_AUDITS_URL + "?set=late", {
+    method: "post",
+    headers: authHeaders_(),
+    muteHttpExceptions: true,
+  });
+  const code = res.getResponseCode();
+  const body = res.getContentText();
+  Logger.log("[ensureLateAudits] HTTP " + code + " " + body.slice(0, 500));
+  if (code !== 200) throw new Error("ensureLateAudits HTTP " + code + ": " + body.slice(0, 200));
+  return true;
+}
+
+function installEnsureLateAuditsTrigger() {
+  ScriptApp.getProjectTriggers()
+    .filter(t => t.getHandlerFunction() === "ensureLateAudits")
+    .forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger("ensureLateAudits")
+    .timeBased()
+    .atHour(11)
+    .nearMinute(45)   // ±15분 → 11:30~12:00 KST (11:00 이전에 뜨면 안 됨: 전날 회차로 판정됨)
+    .everyDays(1)
+    .create();
+  safeAlert_("✅ 오전 늦은 감시 보장 트리거(매일 11:45 KST 전후)를 설치했습니다.\nexportStats·바이럴 캡션 감시 중 오늘 안 돈 것만 깨웁니다.");
+}
+
 function installAuditFallbackTrigger() {
   return installEnsureDailyAuditsTrigger();
 }
