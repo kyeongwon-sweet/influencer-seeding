@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.error
 import urllib.request
 from typing import Any
 
@@ -29,8 +30,16 @@ def fetch_linked_sheet_payload(timeout: int = 120) -> dict[str, Any]:
             "Accept": "application/json",
         },
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        payload: Any = json.load(response)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            payload: Any = json.load(response)
+    except urllib.error.HTTPError as e:
+        # 서버가 사유를 JSON {"error": ...}로 준다(시트 API 오류 등). 상태코드만 남기면 원인을 못 찾는다(2026-12-02 502).
+        try:
+            detail = str(json.loads(e.read().decode("utf-8", "replace")).get("error") or "")[:200]
+        except Exception:  # noqa: BLE001
+            detail = ""
+        raise RuntimeError(f"Linked-sheet API HTTP {e.code}" + (f": {detail}" if detail else "")) from e
 
     if not isinstance(payload, dict) or payload.get("ok") is not True:
         raise RuntimeError("Linked-sheet API returned an invalid response")
