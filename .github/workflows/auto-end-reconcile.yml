@@ -1,9 +1,17 @@
 name: Auto End Reconcile
 
+# 재발방지(2026-12-01): 이 작업은 GitHub 예약에만 기대 4~14시간씩 늦게 돌았다(12-01은 14:45 KST,
+#   00:17 예약 대비 14.5시간). 그 사이 09:33 리포트가 오늘 종료일인 글 7건을 '자동종료 누락'으로
+#   셌다(헛알림 → 리포트 쪽은 0acf141d로 막음).
+#   → 주 실행: 자정 수집(구글 트리거, 매일 00:14쯤)이 끝나면 cron-daily-collect가 바로 dispatch한다
+#     (판정일=수집일+1, apply=true). 방금 마지막 날 값을 받은 글만 종료된다.
+#   → 아래 예약은 백업이다. 수집보다 먼저 돌면 오늘 종료일 글의 마지막 날 값을 끊으므로
+#     전날 자정 수집 완료를 확인한 뒤에만 적용한다(--require-collection).
 on:
   schedule:
-    - cron: "17 15 * * *"  # 매일 00:17 KST — 00:41 자정수집 전에 오래된 글 종료
-    - cron: "17 19 * * *"  # 백업 04:17 KST — 1차(00:17) 런너 미확보 등 일시 실패 대비. injibot 리포트(06:38) 전에 자동종료 재시도(2026-08-07 재발방지: single-run infra 실패로 자동종료 누락)
+    # 2026-12-02: 00:17 KST 예약은 뺐다. '자정 수집 전에 종료'는 오늘 종료일 글의 마지막 날 값을 끊는다
+    #   (수집기는 ended_at이 있는 글을 건너뜀). 실제로는 GitHub 지연으로 늘 수집 뒤에 돌아 드러나지 않았다.
+    - cron: "17 19 * * *"  # 백업 04:17 KST — 수집 직후 실행이 빠진 날 대비(2026-08-07 단일 실행 실패 재발방지 취지 유지)
   workflow_dispatch:
     inputs:
       target_date:
@@ -19,6 +27,11 @@ on:
 concurrency:
   group: auto-end-reconcile
   cancel-in-progress: false
+
+# 예약 실행 게이트가 자정 수집(cron-daily-collect) 실행 이력과 완료 마커를 읽는다.
+permissions:
+  actions: read
+  contents: read
 
 jobs:
   reconcile:
@@ -39,6 +52,8 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          # 예약 실행 게이트(--require-collection)가 수집 실행 이력을 읽는 데 쓴다. 없으면 게이트가 적용을 보류한다.
+          GH_TOKEN: ${{ github.token }}
         run: |
           target_date="${{ inputs.target_date }}"
           if [ -z "$target_date" ]; then
@@ -46,10 +61,12 @@ jobs:
           fi
 
           flag=""
+          gate=""
           end_only="--end-only"
           apply_mode="dry-run-end-only"
           if [ "${{ github.event_name }}" = "schedule" ]; then
             flag="--apply"
+            gate="--require-collection"   # 백업 예약은 전날 자정 수집이 끝난 뒤에만 적용
             apply_mode="scheduled-end-only"
           fi
           if [ "${{ inputs.apply }}" = "true" ]; then
@@ -58,7 +75,7 @@ jobs:
           fi
           echo "target_date=$target_date" >> "$GITHUB_OUTPUT"
           echo "apply_mode=$apply_mode" >> "$GITHUB_OUTPUT"
-          python scripts/reconcile_auto_end.py --target-date "$target_date" $flag $end_only
+          python scripts/reconcile_auto_end.py --target-date "$target_date" $flag $end_only $gate
 
       - name: Upload reconcile report
         if: always()

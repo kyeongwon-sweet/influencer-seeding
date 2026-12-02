@@ -73,6 +73,40 @@ def chunked(values: list[str], size: int = 100):
         yield values[i:i + size]
 
 
+def collection_gate(target_date: str, fetch_runs=None) -> tuple[bool, str]:
+    """예약 실행 게이트 — 판정일 '전날' 자정 수집이 끝났을 때만 종료를 적용한다.
+
+    재발방지(2026-12-01): 이 작업은 GitHub 예약에만 기대 4~14시간씩 늦게 돌았다(12-01은 14:45 KST).
+    그 사이 리포트가 오늘 종료일인 글을 '누락'으로 셌다. 이제 자정 수집이 끝나면 cron-daily-collect가
+    이 작업을 바로 부르고(판정일=수집일+1), 예약 실행은 백업이다.
+    그런데 예약이 수집보다 먼저 돌면 오늘 종료일 글의 마지막 날(=어제) 값을 수집 전에 끊는다.
+    수집기는 ended_at이 있는 글을 날짜와 무관하게 건너뛰기 때문이다. 그래서 예약 실행은
+    전날 수집 완료를 실제 실행 이력(daily_collect_report.collection_ran_for_date)으로 확인한 뒤에만 적용한다.
+    ⚠️ 조회 실패·토큰 없음도 '적용 안 함'이다. 리포트 게이트(누락<중복)와 반대인 이유는 이렇다.
+       여기서 잘못 적용하면 마지막 날 값이 영구히 빠진다. 건너뛰면 수집 직후 실행이나
+       다음 자정 수집이 같은 종료일로 끝내 주므로 손해가 없다.
+    """
+    import daily_collect_report as dcr  # 게이트를 쓸 때만 불러온다(예약 실행 전용)
+
+    prev_day = (datetime.fromisoformat(target_date).date() - timedelta(days=1)).isoformat()
+    if fetch_runs is None:
+        token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+        repo = os.environ.get("GITHUB_REPOSITORY")
+        if not token or not repo:
+            return False, f"[collect-gate] GH_TOKEN·GITHUB_REPOSITORY 없음 → {prev_day} 수집 완료를 확인할 수 없어 적용 보류"
+
+        def fetch_runs(day: str):
+            return dcr.fetch_collect_runs(repo, token, day)
+
+    runs = fetch_runs(prev_day)
+    if runs is None:
+        return False, f"[collect-gate] {prev_day} 수집 이력 조회 실패 → 적용 보류(수집 직후 실행·다음 자정 수집이 처리)"
+    if not dcr.collection_ran_for_date(runs, prev_day):
+        return False, (f"[collect-gate] {prev_day} 자정 수집이 아직 안 끝남 → 적용 보류"
+                       "(수집이 끝나면 cron-daily-collect가 이 작업을 다시 부른다)")
+    return True, f"[collect-gate] {prev_day} 자정 수집 완료 확인 → 적용"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Reconcile sponsored_posts.ended_at from the canonical auto-end rules.")
     parser.add_argument("--target-date", default=kst_today())
@@ -82,8 +116,19 @@ def main() -> int:
         action="store_true",
         help="종료 대상만 적용하고 기존 ended_at은 절대 해제하지 않는다(일일 예약 안전 모드).",
     )
+    parser.add_argument(
+        "--require-collection",
+        action="store_true",
+        help="판정일 전날 자정 수집이 끝났을 때만 적용(예약 실행용). 아니면 DB를 읽지도 바꾸지도 않고 0으로 끝낸다.",
+    )
     parser.add_argument("--out", default="")
     args = parser.parse_args()
+
+    if args.require_collection:
+        ok, message = collection_gate(args.target_date)
+        print(message)
+        if not ok:
+            return 0
 
     client = get_client()
     posts = fetch_all(client, "sponsored_posts", POST_SELECT)
