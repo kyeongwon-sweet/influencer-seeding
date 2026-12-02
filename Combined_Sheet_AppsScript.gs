@@ -2282,6 +2282,19 @@ function fillCaptionFromAsset_() {
   const assets = sheet.getRange(CONFIG.DATA_START_ROW, assetCol, n, 1).getValues();
   const caps = sheet.getRange(CONFIG.DATA_START_ROW, capCol, n, 1).getValues();
   const types = sheet.getRange(CONFIG.DATA_START_ROW, typeCol, n, 1).getValues();
+  // 사람이 직접 고친 바이럴 캡션은 건너뛴다(recordManualCaptionEditOnEdit_ 기록). 읽기 실패 시 기존 동작 유지.
+  const manualKeys = {};
+  let urls = null;
+  try {
+    const keys = loadManualCaptionKeys_();
+    const urlCol = keys.length ? findHeaderCol_(sheet, ["게시물URL"]) : null;
+    if (urlCol) {
+      urls = sheet.getRange(CONFIG.DATA_START_ROW, urlCol, n, 1).getValues();
+      keys.forEach(function(k) { manualKeys[k] = true; });
+    }
+  } catch (err) {
+    Logger.log("caption_manual_keys_failed " + (err && err.message));
+  }
   const edits = [];
   for (let i = 0; i < n; i++) {
     const currentCaption = String(caps[i][0] || "");
@@ -2289,6 +2302,7 @@ function fillCaptionFromAsset_() {
     const isViral = channelType.indexOf("바이럴") >= 0;
 
     if (isViral) {
+      if (urls && manualKeys[linkKey_(String(urls[i][0] || "").trim())]) continue;  // 사람이 고친 캡션은 그대로
       const desiredCaption = captionFromAssetName_(assets[i][0], channelType);
       // 사용자 확정(2026-08-24): Instagram 원문 스크랩이 확실한 해시태그 캡션은
       // 소재명 파생 캡션으로 전부 교체한다. 해시태그가 없는 기존 수기 캡션은 보존한다.
@@ -2323,6 +2337,51 @@ function fillCaptionFromAsset_() {
   const written = writeColumnRuns_(sheet, capCol, edits, lastRow);
   Logger.log("caption_from_asset " + JSON.stringify({ changed: written }));
   return true;
+}
+
+// 사람이 캡션 칸을 직접 고친 행(2026-12-02 사용자: "사람이 일부러 수정한 건 그냥 두고, 자동화로 입력된 것만 고치게").
+// onEdit는 사람 편집에만 뜬다(스크립트 쓰기·자동 채움에는 안 뜸) → 여기 기록된 링크 = 사람이 고친 캡션.
+// 바이럴 캡션 자동 채움(fillCaptionFromAsset_)은 이 행을 건너뛴다. 캡션을 비우면 기록에서 빠져 다시 자동으로 채운다.
+const MANUAL_CAPTION_PROP_ = "MANUAL_CAPTION_KEYS_V1";
+const MANUAL_CAPTION_MAX_ = 400;  // Script Properties 값 9KB 한도 안(링크 키 ~16자)
+
+function loadManualCaptionKeys_() {
+  try {
+    const raw = PropertiesService.getScriptProperties().getProperty(MANUAL_CAPTION_PROP_);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function saveManualCaptionKeys_(keys) {
+  PropertiesService.getScriptProperties().setProperty(MANUAL_CAPTION_PROP_, JSON.stringify(keys.slice(-MANUAL_CAPTION_MAX_)));
+}
+
+function recordManualCaptionEditOnEdit_(e, sheet) {
+  const capCol = findHeaderCol_(sheet, ["캡션"]);
+  if (!capCol) return;
+  const r0 = e.range.getRow(), c0 = e.range.getColumn();
+  const nr = e.range.getNumRows(), nc = e.range.getNumColumns();
+  if (capCol < c0 || capCol > c0 + nc - 1) return;
+  const start = Math.max(r0, CONFIG.DATA_START_ROW), end = r0 + nr - 1;
+  if (end < start) return;
+  const fieldCols = buildFieldCols_(sheet);
+  if (!fieldCols.url) return;
+  const n = end - start + 1;
+  const urls = sheet.getRange(start, fieldCols.url, n, 1).getValues();
+  const caps = sheet.getRange(start, capCol, n, 1).getValues();
+  const keys = loadManualCaptionKeys_();
+  let changed = false;
+  for (let i = 0; i < n; i++) {
+    const k = linkKey_(String(urls[i][0] || "").trim());
+    if (!k) continue;
+    const at = keys.indexOf(k);
+    if (at >= 0) { keys.splice(at, 1); changed = true; }
+    if (String(caps[i][0] == null ? "" : caps[i][0]).trim() !== "") { keys.push(k); changed = true; }
+  }
+  if (changed) saveManualCaptionKeys_(keys);
 }
 
 // 캡션 열만 수동 재적용할 때 사용하는 공개 실행 진입점.
@@ -4841,6 +4900,12 @@ function onStatusEdit_(e) {
       lap("validate");
       sanitizeAssetNameOnEdit_(e, sheet);  // 소재명 뒤 파일 목록(.mp4, 2. 속지 …) 재유입 즉시 제거
       lap("sanitize");
+      try {
+        recordManualCaptionEditOnEdit_(e, sheet);  // 사람이 고친 캡션 기록 → 바이럴 캡션 자동 채움이 덮지 않게
+      } catch (capErr) {
+        Logger.log("recordManualCaptionEditOnEdit_: " + (capErr && capErr.message));
+      }
+      lap("manual_caption");
       healCumulativeOnEdit_(e, sheet);  // 누적(H) 열이 편집됐으면 즉시 자가치유 — 다중셀 붙여넣기도 잡아야 하므로 단일셀 제한보다 앞에서
       lap("heal");
       if (!hasInputIssue) warnDateColumnEdit_(e, sheet);  // 검증 오류가 없을 때만 오늘 날짜열 안내(오류 토스트 덮어쓰기 방지)

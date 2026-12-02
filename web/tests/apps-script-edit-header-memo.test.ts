@@ -272,11 +272,13 @@ for (const s of SCENARIOS) {
 test("가장 흔한 편집(날짜칸 1칸)은 예전에 제목 줄을 15번 읽었다 → 1번(11-16 진단 근거 고정)", () => {
   const old = makeHarness({ memoOff: true });
   old.edit(2, DATE_COL(-1), [[4500]]);
-  assert.equal(old.stats.headerReads, 15);
+  // 15 → 16: 2026-12-02 사람이 고친 캡션 기록(recordManualCaptionEditOnEdit_)이 캡션 열 위치를 한 번 더 찾는다.
+  //   기억(memo)이 있는 실제 경로는 여전히 제목 줄 1번만 읽는다(아래 fast).
+  assert.equal(old.stats.headerReads, 16);
   const fast = makeHarness();
   fast.edit(2, DATE_COL(-1), [[4500]]);
   assert.equal(fast.stats.headerReads, 1);
-  assert.equal(fast.timingLog()?.header_reuses, 14);
+  assert.equal(fast.timingLog()?.header_reuses, 15);
 });
 
 test("다른 탭 편집·자동쓰기 중 편집은 제목 줄을 읽지 않고 시간 로그도 남기지 않는다", () => {

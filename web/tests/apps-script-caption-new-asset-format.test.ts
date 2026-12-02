@@ -166,3 +166,85 @@ test("이미 `.X_스틱바`가 붙은 배너 캡션은 다음 채움 때 고친 
     [{ row: 2, value: "찐한초코맛.누텔라.라고난리난CU간식ㅋㅋㅋㅋ" }],
   );
 });
+
+// ── 2026-12-02 사용자: "사람이 일부러 수정한 건 그냥 두고, 자동화로 입력된 것만 고치게" ──
+//   onEdit(사람 편집에만 뜸)가 캡션을 고친 행의 링크를 기록 → 바이럴 캡션 자동 채움이 그 행을 건너뛴다.
+const manualSrc = appsScript.slice(appsScript.indexOf("// 사람이 캡션 칸을 직접 고친 행(2026-12-02"), appsScript.indexOf("// 캡션 열만 수동 재적용할 때"));
+
+function makeProps(initial: string[] = []) {
+  const store: Record<string, string> = { MANUAL_CAPTION_KEYS_V1: JSON.stringify(initial) };
+  return {
+    store,
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => store[k] ?? null, setProperty: (k: string, v: string) => { store[k] = v; } }) },
+  };
+}
+const keyOf = (u: string) => (u.match(/\/p\/([A-Za-z0-9_-]+)/) || [])[1] ? "ig:" + u.match(/\/p\/([A-Za-z0-9_-]+)/)![1] : "";
+
+function runFillWithUrls(rows: Array<{ url: string; asset: string; caption: string; type: string }>, manual: string[]) {
+  const fillSrc = appsScript.slice(appsScript.indexOf("function isNewViralAssetFormat_("), appsScript.indexOf("// 캡션 열만 수동 재적용할 때"));
+  const edits: Array<{ row: number; value: string }> = [];
+  const cols: Record<string, number> = { 소재명: 5, 캡션: 13, 채널분류: 4, 게시물URL: 2 };
+  const sheet = {
+    getLastRow: () => 1 + rows.length,
+    getRange: (_r: number, col: number) => ({
+      getValues: () => rows.map((x) => [col === 5 ? x.asset : col === 13 ? x.caption : col === 2 ? x.url : x.type]),
+    }),
+  };
+  const { PropertiesService } = makeProps(manual);
+  const fn = new Function("getSheet_", "findHeaderCol_", "writeColumnRuns_", "Logger", "CONFIG", "PropertiesService", "linkKey_",
+    `${src}\n${fillSrc}\nreturn fillCaptionFromAsset_;`)(
+    () => sheet,
+    (_s: unknown, names: string[]) => cols[names[0]] ?? null,
+    (_s: unknown, _c: number, e: typeof edits) => { edits.push(...e); return e.length; },
+    { log: () => {} },
+    { DATA_START_ROW: 2 },
+    PropertiesService,
+    keyOf,
+  );
+  fn();
+  return edits;
+}
+
+const AUTO_ASSET = "[26.12]F_I_BB초_바이럴_크봉출시___.배너_찐한초코맛.누텔라.라고난리난CU간식ㅋㅋㅋㅋ.X_스틱바__261201_빙과_오형선";
+
+test("🚨 사람이 고친 캡션(onEdit 기록)은 자동 채움이 덮지 않는다", () => {
+  const rows = [
+    { url: "https://www.instagram.com/p/AAA111/", asset: AUTO_ASSET, caption: "누텔라 맛 CU 신상 (사람이 다듬음)", type: B },
+    { url: "https://www.instagram.com/p/BBB222/", asset: AUTO_ASSET, caption: "찐한초코맛.누텔라.라고난리난CU간식ㅋㅋㅋㅋ.X_스틱바", type: B },
+  ];
+  assert.deepEqual(runFillWithUrls(rows, ["ig:AAA111"]), [{ row: 3, value: "찐한초코맛.누텔라.라고난리난CU간식ㅋㅋㅋㅋ" }]);
+});
+
+test("사람 편집 기록이 없으면 지금처럼 자동 값을 고친다", () => {
+  const rows = [{ url: "https://www.instagram.com/p/AAA111/", asset: AUTO_ASSET, caption: "찐한초코맛.누텔라.라고난리난CU간식ㅋㅋㅋㅋ.X_스틱바", type: B }];
+  assert.deepEqual(runFillWithUrls(rows, []), [{ row: 2, value: "찐한초코맛.누텔라.라고난리난CU간식ㅋㅋㅋㅋ" }]);
+});
+
+test("캡션 칸 편집을 기록하고, 비우면 기록에서 뺀다(그 뒤엔 다시 자동 채움)", () => {
+  const props = makeProps(["ig:OLD000"]);
+  let caption = "사람이 쓴 캡션";
+  const sheet = {
+    getRange: (_r: number, col: number) => ({ getValues: () => [[col === 2 ? "https://www.instagram.com/p/CCC333/" : caption]] }),
+  };
+  const record = new Function("findHeaderCol_", "buildFieldCols_", "linkKey_", "PropertiesService", "CONFIG",
+    `${manualSrc}\nreturn recordManualCaptionEditOnEdit_;`)(
+    (_s: unknown, names: string[]) => (names[0] === "캡션" ? 13 : null),
+    () => ({ url: 2 }),
+    keyOf,
+    props.PropertiesService,
+    { DATA_START_ROW: 2 },
+  );
+  const edit = (row: number, col: number, nr = 1, nc = 1) => ({ range: { getRow: () => row, getColumn: () => col, getNumRows: () => nr, getNumColumns: () => nc } });
+  record(edit(10, 13), sheet);
+  assert.deepEqual(JSON.parse(props.store.MANUAL_CAPTION_KEYS_V1), ["ig:OLD000", "ig:CCC333"]);
+  record(edit(10, 5), sheet);  // 캡션 열이 아닌 편집은 무시
+  assert.deepEqual(JSON.parse(props.store.MANUAL_CAPTION_KEYS_V1), ["ig:OLD000", "ig:CCC333"]);
+  caption = "";
+  record(edit(10, 13), sheet);
+  assert.deepEqual(JSON.parse(props.store.MANUAL_CAPTION_KEYS_V1), ["ig:OLD000"]);
+});
+
+test("onEdit 처리기가 캡션 편집 기록을 부른다(실패해도 다른 검사는 계속)", () => {
+  const body = appsScript.slice(appsScript.indexOf("function onStatusEdit_("), appsScript.indexOf("function onStatusEdit_(") + 4000);
+  assert.match(body, /try \{\s*recordManualCaptionEditOnEdit_\(e, sheet\);/);
+});
