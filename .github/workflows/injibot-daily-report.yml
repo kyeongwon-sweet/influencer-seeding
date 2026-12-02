@@ -39,7 +39,8 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install dependencies
-        run: pip install supabase==2.15.1
+        # python-dotenv: 시트 링크 점검(sheet_link_errors)이 쓰는 URL 정규화 모듈이 db.py를 거쳐 필요로 함(2026-12-02).
+        run: pip install supabase==2.15.1 python-dotenv==1.0.1
       - name: Check overdue auto-end backlog
         id: auto_end_watchdog
         continue-on-error: true
