@@ -185,7 +185,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           KDATE: ${{ steps.check.outputs.kdate }}
         run: |
-          target=$(date -u -d "${KDATE} + 1 day" +%F)
+          target=$(TZ=Asia/Seoul date -d "${KDATE} + 1 day" +%F)   # KST 날짜 규칙(kst-date-guard)
           echo "수집일 ${KDATE} 완료 → 자동종료 판정일 ${target} 실행 요청"
           gh workflow run auto-end-reconcile.yml -R "${{ github.repository }}" -f target_date="${target}" -f apply=true \
             || echo "dispatch 실패(무시) — 04:17 백업 예약과 다음 자정 수집이 같은 종료일로 처리"

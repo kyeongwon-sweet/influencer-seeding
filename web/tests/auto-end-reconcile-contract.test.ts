@@ -47,7 +47,7 @@ test("collection dispatches auto-end right after it finishes, for the day after 
   assert.match(step, /steps\.collection_complete\.outcome == 'success'/);
   assert.match(step, /steps\.collect\.outcome == 'success'/);
   assert.match(step, /KDATE: \$\{\{ steps\.check\.outputs\.kdate \}\}/);
-  assert.match(step, /date -u -d "\$\{KDATE\} \+ 1 day" \+%F/);
+  assert.match(step, /target=\$\(TZ=Asia\/Seoul date -d "\$\{KDATE\} \+ 1 day" \+%F\)/);
   assert.match(step, /gh workflow run auto-end-reconcile\.yml[^\n]*-f target_date="\$\{target\}" -f apply=true/);
   assert.match(collectWorkflow, /actions: write/);
   assert.ok(
