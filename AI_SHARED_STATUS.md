@@ -1,6 +1,9 @@
 # AI Shared Status
 
-## 🟡 2026-12-02 [Claude 배포(라우트) → Codex 라이브 Apps Script 트리거 설치 대기] 오전 늦은 감시 2종을 구글 시간 트리거로 정시 실행 (사용자 "재발방지")
+## ✅ 2026-12-02 [Claude 라우트 배포 · Codex 트리거 설치·수동 검증 완료 · 자연 실행 미확인] 오전 늦은 감시 2종을 구글 시간 트리거로 정시 실행 (사용자 "재발방지")
+- **라이브 반영:** `413e37e9`의 `ensureLateAudits`·`installEnsureLateAuditsTrigger` 함수 본문만 `01_연동시트_자동동기화`에 추가했다. live pull 원문 일치·그 외 소스 무변경·프로젝트 시간대 `Asia/Seoul` 확인.
+- **설치:** 09:53:54 KST 편집기에서 설치 성공. 함수 선택을 전환하는 과정에서 Codex가 설치 함수를 09:54:37·09:55:13에 잘못 재호출했다. 같은 핸들러만 교체하는 로직으로, 최종 목록은 20→21개, 차이는 `ensureLateAudits` 시간 기반 1개(매일 11:30~12:00 KST)뿐이었다. 기존 20개 유지.
+- **수동 검증:** `ensureLateAudits` 09:55:56 KST에 정확히 1회, 5.096초 정상 종료. 로그 `[ensureLateAudits] HTTP 200`·`"set":"late"`·두 작업 dispatch 204. GitHub [exportStats 감시](https://github.com/kyeongwon-sweet/influencer-seeding/actions/runs/46783051922)·[바이럴 캡션 감시](https://github.com/kyeongwon-sweet/influencer-seeding/actions/runs/46783055795) 모두 success. 11시 이전 시험이므로 해당 날짜의 11시 이후 자연 실행을 확인한 것은 아니다.
 - **왜:** `exportstats-watchdog`(11:30)·`viral-caption-watchdog`(11:40)는 GitHub 예약에만 기대 왔다. 실측 지연 11-08~11-30 매일 **7~10시간**(오후 6~9시 실행), 12-01은 **17시간**(다음날 04:36·04:53) — 같은 저장소 하루 1회 예약 전부가 같은 날 같은 폭으로 밀림(GitHub 쪽 혼잡, 우리 코드 무관). 아침 감사 3종은 이미 Apps Script `ensureDailyAudits`(09:40)가 깨워 정시에 돌지만, 이 둘은 그 목록에 없었다.
 - **repo(이 커밋, main 자동배포):** `/api/ops/ensure-daily-audits?set=late` — 늦은 감시 2종만 확인. 오늘 **11:00 KST 이후 시작된** 성공만 '이미 돎'으로 셈(전날 회차가 새벽에 밀려 돈 성공은 제외), 깨우기는 조용히·**깨우기 실패만** 알림. 기존 09:40 세트 동작 불변. Apps Script repo본에 `ensureLateAudits`·`installEnsureLateAuditsTrigger`(atHour(11).nearMinute(45) → 11:30~12:00) 추가.
 - **Codex 할 일(라이브 Apps Script, 수술 반영):** ① repo 커밋의 두 함수만 라이브에 추가(전체 덮어쓰기 금지) ② 편집기에서 `installEnsureLateAuditsTrigger` 1회 실행 ③ `ensureLateAudits` 1회 수동 실행 → 로그 `HTTP 200`·`"set":"late"` 확인(오늘 11시 이후 성공이 이미 있으면 already_done, 없으면 2종 dispatch 204) ④ 다음날 11:30~12:00 자연 발화 1회 확인.
