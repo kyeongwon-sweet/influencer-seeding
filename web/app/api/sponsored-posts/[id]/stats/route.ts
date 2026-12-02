@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSupabase } from "@/lib/supabase-server";
 import { isValidEntryDate, todayKST } from "@/lib/dateRule";
 import { monotonicDashboardStats, type DashboardStatRow } from "@/lib/monitoring-bounded-stats";
+import { hasManualSourceColumn } from "@/lib/manual-source";
 
 type PostMeta = { channel_type: string | null; ended_at: string | null; posted_at?: string | null };
 
@@ -68,7 +69,7 @@ export async function PATCH(
     const n = Math.round(Number(typeof v === "string" ? v.replace(/[,\s]/g, "") : v));
     return Number.isFinite(n) && n >= 0 ? n : NaN;
   };
-  const updates: Record<string, number | boolean | null> = {};
+  const updates: Record<string, number | boolean | string | null> = {};
   for (const key of ["play_count", "likes_count", "comments_count"]) {
     if (key in body) {
       const n = toNum(body[key]);
@@ -90,6 +91,11 @@ export async function PATCH(
 
   const supabase = getServerSupabase();
   let postMeta: PostMeta | null = null;
+  // 대시보드에서 사람이 고친 값은 출처 'dashboard' — 매일 자동 가져오기가 시트값으로 덮지 않는다(lib/manual-source.ts).
+  //   manual:false(자동값으로 되돌림)면 출처를 비운다. 컬럼이 없으면(마이그레이션 전) 넣지 않는다.
+  if ("manual" in updates && (await hasManualSourceColumn(supabase))) {
+    updates.manual_source = updates.manual === true ? "dashboard" : null;
+  }
 
   // 🔒 배너 초크포인트: 배너는 조회수(play_count)가 없고 도달수(reach_count)를 조회수처럼 합산(사용자 지시).
   //   어떤 경로로 들어오든 배너 게시물의 play_count 입력은 reach_count로 저장(play는 비움) → stats-import(d85fc9a)와 동일 규칙.

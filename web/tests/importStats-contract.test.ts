@@ -98,7 +98,8 @@ test("stats-import: 복사 판정은 끝까지 읽는 모듈만 거치고, 조�
 // 매일 같은 경고가 importStats 지문 정산을 막아 5,601개 중 약 4,500개를 날마다 다시 보냈다.
 test("stats-import: DB에 이미 같은 값은 복사 근거로만 쓰고 경고·격리·재전송 사유로 만들지 않는다", () => {
   // 기존 값 조회(3-a)가 복사 판정보다 먼저 와야 'DB에 이미 같은 값'을 알 수 있다.
-  const existingFetch = route.indexOf('.select("id, post_id, measured_at, play_count, reach_count, manual")');
+  // 2026-12-02: 수기값 출처 컬럼(manual_source)이 있으면 함께 읽는다 — 두 select 문자열 중 앞의 것 기준.
+  const existingFetch = route.indexOf('"id, post_id, measured_at, play_count, reach_count, manual');
   const copyLookup = route.indexOf("await loadCopyValueOwners(supabase, copyCandidates)");
   assert.ok(existingFetch > 0 && copyLookup > existingFetch, "기존 값 조회가 복사 판정 뒤에 있으면 왕복값을 가려낼 수 없다");
   // 같은 게시물·날짜·칸(조회수/도달수)의 저장값과 정확히 같을 때만 왕복값으로 본다.

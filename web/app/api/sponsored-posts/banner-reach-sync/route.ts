@@ -8,6 +8,7 @@ import { getServerSupabase } from "@/lib/supabase-server";
 import { normalizeUrl, postIdentityKey } from "@/lib/url-utils";
 import { dedupeRowsById } from "@/lib/dedupe-rows";
 import { logger } from "@/lib/logger";
+import { hasManualSourceColumn } from "@/lib/manual-source";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -153,11 +154,14 @@ export async function POST(req: NextRequest) {
     candidates.delete(key);
   }
 
+  // 시트에서 읽은 도달수 → 수기값 출처 'sheet'(컬럼이 있을 때만, lib/manual-source.ts).
+  const sourceCol = await hasManualSourceColumn(supabase);
   const upsertRows = [...candidates.values()].map((row) => ({
     post_id: row.post_id,
     measured_at: row.measured_at,
     reach_count: row.reach_count,
     manual: row.manual,
+    ...(sourceCol ? { manual_source: "sheet" } : {}),
   }));
   let upserted = 0;
   if (!dryRun && upsertRows.length > 0) {

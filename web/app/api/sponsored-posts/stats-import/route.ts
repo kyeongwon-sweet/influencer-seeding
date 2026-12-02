@@ -17,11 +17,13 @@ import {
   type AutomaticPlayMeasurement,
 } from "@/lib/stats-import-spike";
 import {
+  dailyAutoMayOverwrite,
   resolveImportedManualFlag,
   type ExistingMetricSnapshot,
   type StatsImportSource,
 } from "@/lib/stats-import-provenance";
 import { findCopySuspects, loadCopyValueOwners, type CopyCandidate } from "@/lib/stats-import-copy";
+import { hasManualSourceColumn } from "@/lib/manual-source";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -394,7 +396,9 @@ export async function POST(req: NextRequest) {
   // 3-a) 기존 post_daily_stats 조회 — 누적 감소 판정 기준이자, 복사 판정(3-b)의 'DB에 이미 같은 값' 판단 근거.
   //      페이지네이션으로 전량. (예전 4단계에서 위로 옮김, 2026-11-20 — 조회 내용·순서는 그대로)
   const existingStats: GuardInput[] = [];
-  const manualSet = new Set<string>(); // 대시보드에서 수동수정된 (post_id|measured_at) → 동기화가 덮지 않고 보존
+  const manualSet = new Set<string>(); // dailyAuto가 덮지 않고 보존할 수기행 (post_id|measured_at) — 대시보드 편집·출처 미상
+  const sheetManualSet = new Set<string>(); // 시트 출처 수기행 — dailyAuto도 새 시트값으로 갱신(2026-12-02, lib/manual-source.ts)
+  const hasSourceCol = await hasManualSourceColumn(supabase);
   const existingMetricByKey = new Map<string, ExistingMetricSnapshot>();
   const automaticPlayRows: AutomaticPlayMeasurement[] = [];
   // ⚠️ .in("post_id", postIds)를 통째로 쓰면 시트가 대량 배치를 보낼 때 id 목록이 쿼리 URL 한도를 넘어
@@ -408,14 +412,16 @@ export async function POST(req: NextRequest) {
       for (let from = 0; ; from += PAGE) {
         const { data: page, error: pe2 } = await supabase
           .from("post_daily_stats")
-          .select("id, post_id, measured_at, play_count, reach_count, manual")
+          .select(hasSourceCol
+            ? "id, post_id, measured_at, play_count, reach_count, manual, manual_source"
+            : "id, post_id, measured_at, play_count, reach_count, manual")
           .in("post_id", batch)
           .order("post_id", { ascending: true })
           .order("measured_at", { ascending: true })
           .order("id", { ascending: true })
           .range(from, from + PAGE - 1);
         if (pe2) return NextResponse.json({ error: pe2.message }, { status: 500 });
-        for (const s of (page ?? []) as Array<{ post_id: string; measured_at: string; play_count: number | null; reach_count: number | null; manual: boolean | null }>) {
+        for (const s of (page ?? []) as unknown as Array<{ post_id: string; measured_at: string; play_count: number | null; reach_count: number | null; manual: boolean | null; manual_source?: string | null }>) {
           const measuredAt = String(s.measured_at).slice(0, 10);
           const key = `${s.post_id}|${measuredAt}`;
           existingStats.push({ post_id: s.post_id, measured_at: measuredAt, play_count: Number(s.play_count ?? 0) });
@@ -423,8 +429,12 @@ export async function POST(req: NextRequest) {
             play_count: s.play_count == null ? null : Number(s.play_count),
             reach_count: s.reach_count == null ? null : Number(s.reach_count),
             manual: s.manual,
+            manual_source: s.manual_source ?? null,
           });
-          if (s.manual) manualSet.add(key);
+          if (s.manual) {
+            if (dailyAutoMayOverwrite({ manual: s.manual, manual_source: s.manual_source ?? null, play_count: null, reach_count: null })) sheetManualSet.add(key);
+            else manualSet.add(key);
+          }
           if (!s.manual) automaticPlayRows.push(s);
         }
         if (!page || page.length < PAGE) break;
@@ -628,9 +638,22 @@ export async function POST(req: NextRequest) {
   // 5) 누적 감소 가드 (lib/stats-guard.ts — 테스트로 검증되는 순수 함수)
   // 자동 동기화(daily_auto)는 같은 날짜 DB 실측을 낮추지 못한다 — 시트 carry-forward
   // 오류가 DB로 되밀리는 것을 막는다(2026-08-28 사고). 사람이 올린 정정(manual_sheet)은 허용.
+  //    단, 같은 날짜의 '시트 출처 수기값'은 실측이 아니라 사람이 시트에 적었던 값이라 하한선으로 쓰지 않는다 —
+  //    시트에서 잘못 적었다가 낮춰 고친 값도 반영돼야 한다(2026-12-02).
+  const incomingKeys = new Set(incomingWritable.map((i) => `${i.post_id}|${i.measured_at}`));
+  const guardExisting = existingStats.filter((e) => {
+    const k = `${e.post_id}|${e.measured_at}`;
+    return !(sheetManualSet.has(k) && incomingKeys.has(k));
+  });
   const { kept: keptRows, dropped } = filterMonotonicStats(
-    incomingWritable, existingStats, { sameDateFloor: !isManualImport });
-  const statsRows = keptRows.map((r) => ({
+    incomingWritable, guardExisting, { sameDateFloor: !isManualImport });
+  const overwroteSheetManual = isManualImport
+    ? 0
+    : [...incomingWritable, ...bannerRowsWritable].filter((i) => sheetManualSet.has(`${i.post_id}|${i.measured_at}`)).length;
+  // 수기값이면 출처를 'sheet'로 남긴다(컬럼이 있을 때만 — 없으면 키를 넣는 순간 요청 전체가 거부된다).
+  const withSource = <T extends { manual: boolean }>(r: T) =>
+    hasSourceCol ? { ...r, manual_source: r.manual ? "sheet" : null } : r;
+  const statsRows = keptRows.map((r) => withSource({
     ...r,
     manual: resolveImportedManualFlag({
       metric: "play_count",
@@ -638,7 +661,7 @@ export async function POST(req: NextRequest) {
       existing: existingMetricByKey.get(`${r.post_id}|${String(r.measured_at).slice(0, 10)}`),
     }),
   }));
-  const bannerStatsRows = bannerRowsWritable.map((r) => ({
+  const bannerStatsRows = bannerRowsWritable.map((r) => withSource({
     ...r,
     manual: resolveImportedManualFlag({
       metric: "reach_count",
@@ -771,6 +794,8 @@ export async function POST(req: NextRequest) {
     meta_filled: metaFilled,
     ended_marked: endedMarked,
     overwrote_manual: overwroteManual,
+    overwrote_sheet_manual: overwroteSheetManual,
+    manual_source_column: hasSourceCol,
     dropped_decrease: droppedDecrease,
     dropped_sample: droppedSample,
     cost_as_views: costAsViews.length,

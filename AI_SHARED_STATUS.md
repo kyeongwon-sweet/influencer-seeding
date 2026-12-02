@@ -4,7 +4,7 @@
 - **증상:** 12/01 쫀득바·크런치봉봉 리포트가 'DB↔시트 불일치 4건(시트가 DB보다 앞섬)'으로 12:04~13:24 계속 보류. 대상 = 12/01 업로드 BB초 바이럴 배너 4건(lemon__paper·grape__paper·nato.pick·mango__paper).
 - **원인:** 12/02 00:50 자동 가져오기(daily_auto)가 처음 입력된 값(약 1/10)을 `manual=true`로 저장 → 팀이 시트에서 고친 값은 이후 daily_auto가 **manual 행을 덮지 않는** 규칙(stats-import route `manualSet`, 메뉴 importStats=manual_sheet만 덮음)에 막혀 DB에 못 들어감. 시트 수기값이 '수기'로 찍히면 그 뒤 시트 정정도 자동으로는 안 들어가는 구조적 사각.
 - **조치(사용자 "해결해"):** 4개 `post_daily_stats` 12/01 행 reach_count를 시트 값으로 PATCH(manual 유지, 원래 값은 로컬 백업). 사용자 요청으로 보류 공지 2건 삭제 후 12/01 크런치봉봉·쫀득바 리포트 정상 발송(14:11·14:13).
-- **후속 과제(미착수):** daily_auto가 '시트에서 온 manual'과 '대시보드에서 고친 manual'을 구분하지 못해 시트 정정이 멈춘다. 출처(sheet/dashboard) 구분 또는 시트 값 변경 시 daily_auto도 덮게 하는 설계 필요.
+- **근본 수정(사용자 "응 고쳐줘"):** `post_daily_stats.manual_source`('sheet'|'dashboard') 추가(migration `20261202_post_daily_stats_manual_source.sql`). stats-import는 수기값을 'sheet'로 남기고, daily_auto는 **'sheet' 출처 수기행은 새 시트값으로 갱신**(같은 날짜 하한선에서도 제외 → 낮춰 고친 값도 반영). 대시보드 편집 PATCH는 'dashboard', banner-reach-sync는 'sheet'. 'dashboard'·출처 미상(null, 기존 행)은 지금처럼 보존. 컬럼 없으면(`hasManualSourceColumn`=false, 10분마다 재확인) 예전 동작 — 배포 순서 무관. 응답에 `overwrote_sheet_manual`·`manual_source_column`.
 
 ## 🟡 2026-12-02 [Codex 라이브 꼬리표 수정·백필 검증 완료 · 예외 2행 보존] 바이럴 캡션
 - **라이브:** 파일명 생성기 gid 514827471에서 `상세연출.프로젝트_팀구분__집행시작일` 순서를 확인. `d90ff75b`의 `captionFromAssetName_` 끝부분만 `01_연동시트_자동동기화`에 반영했다. 저장본 재조회 해시 `7f9a47cc57f9 → 1e74fe012985`, 이외 소스 무변경. 해당 커밋 CI run 46794869923 성공. 별도 수기 보호 변경(`5b5556a9`)은 이번 라이브 작업 범위 밖이다.
