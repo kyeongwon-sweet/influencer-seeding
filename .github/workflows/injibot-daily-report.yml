@@ -82,4 +82,7 @@ jobs:
           # 대상일 수집이 끝나기 전 발송을 막는 게이트용(없으면 게이트 비활성 = 기존 동작)
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          # 2026-12-02: 시트 링크 오류(연동 시트에 있는데 DB 미등록) 점검용 — 서버 경유 시트 읽기(/api/ops/linked-sheet-values).
+          APP_URL: https://influencer-seeding-mu.vercel.app
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: python scripts/daily_collect_report.py --send $FORCE_FLAG --diag-dir "$RUNNER_TEMP/collect_diag"

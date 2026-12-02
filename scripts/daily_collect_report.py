@@ -428,6 +428,19 @@ def main():
     nf_review = [p for p in posts
                  if (p.get("not_found_streak") or 0) >= 3 and not p.get("ended_at")]
 
+    # 🔗 시트 링크 오류(2026-12-02 사용자 지시): 연동 시트에 있는데 DB에 없어 트래킹이 안 되는 줄.
+    #    공유 링크(instagram.com/share/…) 등으로 넣으면 등록도 수집도 안 된 채 조용히 남았다.
+    #    시트 읽기 실패는 리포트를 막지 않되, 특이사항에 '점검 실패'로 드러낸다(조용한 실패 금지).
+    link_recent, link_old, link_err = [], [], ""
+    try:
+        from linked_sheet_reader import fetch_linked_sheet_rows
+        from sheet_link_errors import find_link_errors
+        link_recent, link_old = find_link_errors(
+            fetch_linked_sheet_rows(), [p.get("url") for p in posts], now.date())
+    except Exception as e:  # noqa: BLE001 — 부가 점검이라 리포트 본 집계는 계속
+        link_err = (str(e) or e.__class__.__name__)[:150]
+        print("[WARN] 시트 링크 점검 실패:", link_err)
+
     P = round(100 * val_nb / active_nb) if active_nb else 0
     newN = len(new_times)
     # 대표 '수집 시각'은 대량 배치(정기 자정수집)를 반영해야 함. min은 소수의 당일 조기 측정
@@ -437,15 +450,19 @@ def main():
 
     if not success:
         note = "신규 적재 %d건뿐 — GHA 로그 확인" % newN
-    elif real_miss or nf_review:
+    elif real_miss or nf_review or link_recent:
         parts = []
         if real_miss:
             parts.append("확인필요(미수집) %d건" % len(real_miss))
         if nf_review:
             parts.append("IG 접근불가 검토대상 %d건" % len(nf_review))
+        if link_recent:
+            parts.append("시트 링크 오류 %d건" % len(link_recent))
         note = " · ".join(parts) + " — 상세 스레드 참고"
     else:
         note = "없음"
+    if link_err:
+        note += " · (시트 링크 점검 실패: %s)" % link_err
 
     status_word = "성공" if success else "실패"
     status_icon = "✅ 성공" if success else "⚠️ 실패"
@@ -525,17 +542,20 @@ def main():
         if len(nf_review) > 30:
             lines.append("... 외 %d건" % (len(nf_review) - 30))
         sections.append("\n".join(lines))
+    if link_recent:
+        from sheet_link_errors import section_text
+        sections.append(section_text(link_recent, link_old))
     if sections:
         thread = "\n\n".join(sections)
 
     # 2026-10-19 스레드 형식(최서은 요청 "손익트래커봇처럼"): 채널엔 제목 한 줄만, 내용은 댓글.
     #   확인할 게 있으면 제목에 건수를 붙이고 요약 댓글에 담당자를 태그한다(정상일엔 태그 없음 — 매일 울리면 묻힌다).
-    attention = (watchdog.get("count") or 0) + len(real_miss) + len(stuck) + len(nf_review)
+    attention = (watchdog.get("count") or 0) + len(real_miss) + len(stuck) + len(nf_review) + len(link_recent)
     title = report_title(status_word, today, attention)
     summary = body.split("\n", 1)[1].lstrip("\n") if "\n" in body else body
     if attention or not success:
         # 태그 = 확인 필요 글들의 제품 담당(파인트/쫀득바). 제품 모름·실패일은 두 팀 전원.
-        products = [i.get("product_name") for i in (real_miss + nf_review + stuck + (watchdog.get("items") or []))]
+        products = [i.get("product_name") for i in (real_miss + nf_review + stuck + link_recent + (watchdog.get("items") or []))]
         summary = mention_prefix(env, products if success else None) + "\n" + summary
 
     print("===== 제목(채널) =====")
