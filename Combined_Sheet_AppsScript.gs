@@ -2245,11 +2245,18 @@ function captionFromAssetName_(assetName, channelType) {
     if (!/^(?:\d+P|파인트P?|스틱바P?)$/.test(productToken)) return "";
     endExclusive = dateIdx - 2;
   }
+  // 파일명 생성기 형식(2026-10-29~, 팀 표시에 P 없음): `…_<지면>_<상세연출>.<프로젝트>_<팀>__<집행일>_…`.
+  //   배너도 팀 칸(스틱바·파인트)을 캡션에서 빼야 한다 — 영상만 빼서 배너 캡션 끝에 `.X_스틱바`가 붙었다(2026-12-02).
+  //   마지막 점 칸은 프로젝트(X·요한PJ·(재)·빈칸)라 상세연출(=상단 카피)이 아니다 → 떼어낸다.
+  const newFormat = /^(?:파인트|스틱바)$/.test(String(parts[dateIdx - 2] || "").trim());
+  if (isBanner && newFormat) endExclusive = dateIdx - 2;
   if (endExclusive <= markerIdx + 1) return "";
 
   const body = parts.slice(markerIdx + 1, endExclusive);
   while (body.length && String(body[body.length - 1] || "").trim() === "") body.pop();
-  return cleanAssetCaption_(body.join("_"));
+  var caption = body.join("_");
+  if (newFormat && caption.indexOf(".") >= 0) caption = caption.replace(/\.[^.]*$/, "");
+  return cleanAssetCaption_(caption);
 }
 
 // 새 형식 바이럴 소재명인가: 날짜(YYMMDD) 두 칸 앞 제품 표시가 P 없는 '파인트'·'스틱바'(2026-10-29~).
