@@ -100,3 +100,46 @@ def test_소스계약_세_알림이_스레드_경로를_쓴다():
     wf = here.parent / ".github" / "workflows"
     assert 'REPORT_THREAD_WAIT_SECONDS: "1800"' in (wf / "view-tracking-watchdog.yml").read_text(encoding="utf-8")
     assert "REPORT_THREAD_WAIT_SECONDS" in (wf / "exportstats-watchdog.yml").read_text(encoding="utf-8")
+
+
+# 2026-12-02 사고 재현: 04:46 경보가 보고보다 먼저 와서 채널에 안내문과 함께 올라갔다.
+#   예전 판정이 이 안내문을 오늘 보고로 오인 → 09:33 보고가 '이미 있음'으로 통째로 생략,
+#   04:53 경보도 안내문 밑에 달렸다. 첫 줄에 '자정 수집'과 '(오늘)'이 함께 있었다는 점에 주의.
+DAY_1202 = "2026-12-02"
+NOTE_1202 = (
+    "ℹ️ 오늘(2026-12-02) 자정 수집 보고가 아직 없어 채널에 바로 올립니다.\n"
+    "<@U09RCJ1B9ML> <@U0C0W2V4X4G> :rotating_light: *exportStats 미실행/미완료 의심* — "
+    "연동 시트 T-1(2026-12-01) 조회수 열이 안 채워졌을 수 있음"
+)
+
+
+def test_사고재현_1202_경보_안내문은_오늘_보고가_아니다():
+    assert not crt.is_report_message(NOTE_1202, DAY_1202)
+    assert crt.find_report_ts([{"ts": "1796154375.290119", "text": NOTE_1202}], DAY_1202) is None
+    real = crt.report_title("성공", DAY_1202, attention=3)
+    msgs = [{"ts": "1796154375.290119", "text": NOTE_1202}, {"ts": "1796159000.000100", "text": real}]
+    assert crt.find_report_ts(msgs, DAY_1202) == "1796159000.000100", "진짜 보고 제목만 부모로 잡아야 한다"
+
+
+def test_보고는_제목_형식으로만_인정한다():
+    assert crt.is_report_message(crt.report_title("성공", DAY_1202), DAY_1202)
+    assert crt.is_report_message(crt.report_title("실패", DAY_1202, attention=2), DAY_1202)
+    assert crt.is_report_message("📊 자정 수집 성공 알림 (2026-12-02)", DAY_1202), "예전 양식도 인정"
+    assert not crt.is_report_message(crt.report_title("성공", "2026-12-01"), DAY_1202), "다른 날 보고"
+    assert not crt.is_report_message("메모: 자정 수집 성공 알림 (2026-12-02) 참고", DAY_1202)
+    assert not crt.is_report_message("📊 일일 증분 알림 (2026-12-02)", DAY_1202), "다른 리포트"
+    assert not crt.is_report_message("", DAY_1202) and not crt.is_report_message(None, DAY_1202)
+
+
+def test_안내문에는_날짜_괄호를_넣지_않는다():
+    api = FakeSlack([[]])
+    crt.post_to_report_thread(api, "C", "🚨 경보", DAY_1202, wait_seconds=0)
+    text = api.posts[0]["text"]
+    assert "(%s)" % DAY_1202 not in text, "안내문 날짜가 판정에 새면 그날 보고가 막힌다"
+    assert not crt.is_report_message(text, DAY_1202)
+
+
+def test_소스계약_보고_중복판정은_스레드_찾기와_같은_함수를_쓴다():
+    daily = (Path(__file__).resolve().parent / "daily_collect_report.py").read_text(encoding="utf-8")
+    assert 'find_report_ts(hist.get("messages") or [], today)' in daily
+    assert '("자정 수집" in (m.get("text") or ""))' not in daily, "본문 부분문자열 판정이 되살아났다"

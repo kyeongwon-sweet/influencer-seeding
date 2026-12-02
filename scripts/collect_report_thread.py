@@ -66,8 +66,8 @@ Api = Callable[[str, dict], dict]
 
 
 def report_title(status_word: str, today: str, attention: int = 0) -> str:
-    """채널에 올라가는 보고 제목 한 줄. ⚠️ '자정 수집'과 '(YYYY-MM-DD)'는 중복 발송 판정·스레드 찾기의
-    열쇠라 빼면 안 된다."""
+    """채널에 올라가는 보고 제목 한 줄. ⚠️ 이 첫 줄의 **형식 전체**가 중복 발송 판정·스레드 찾기의
+    열쇠다(_REPORT_TITLE_RE). 양식을 바꾸면 is_report_message도 같이 바꾸고 테스트를 돌릴 것."""
     # 2026-10-20 사용자 지정 양식: 제목 굵게 + 날짜, 확인 필요가 있으면 다음 줄에 건수.
     #   :bar_chart: *자정 수집 성공 알림* (2026-10-20)
     #    — 확인 필요 8건
@@ -77,9 +77,24 @@ def report_title(status_word: str, today: str, attention: int = 0) -> str:
     return title
 
 
+# 보고 제목 첫 줄의 형식 — 지금 양식(:bar_chart: *자정 수집 성공 알림* (날짜))과 예전 양식(📊 … (날짜)).
+_REPORT_TITLE_RE = re.compile(
+    r"^(?::bar_chart:|📊)\s*\*?" + re.escape(REPORT_KEYWORD) + r" [^*\n()]+? 알림\*?\s*\((\d{4}-\d{2}-\d{2})\)\s*$"
+)
+
+
 def is_report_message(text: str | None, today: str) -> bool:
-    t = text or ""
-    return REPORT_KEYWORD in t and ("(%s)" % today) in t
+    """오늘 보고(제목 글)인가 — **첫 줄이 보고 제목 형식**일 때만 참. 중복 발송 판정·스레드 찾기의 단일 정본.
+
+    재발방지(2026-12-02): 04:46 경보가 보고보다 먼저 와서 채널에 "ℹ️ 오늘(2026-12-02) 자정 수집 보고가
+    아직 없어…"로 올라갔다. 예전 판정('자정 수집'과 '(오늘)'이 본문 어디든 있으면 보고)이 이 안내문을
+    오늘 보고로 오인해 09:33 보고가 '이미 있음'으로 통째로 생략됐고, 04:53 경보도 그 안내문 밑에 달렸다.
+    9-23 일일 증분 리포트 사고(notify_increments.is_report_for — 제목줄만 본다)와 같은 종류다.
+    키워드가 첫 줄에 함께 있는 것만으로도 부족하다(안내문 첫 줄에도 둘 다 있었다) → 형식 전체를 본다.
+    """
+    first = (text or "").split("\n", 1)[0].strip()
+    m = _REPORT_TITLE_RE.match(first)
+    return bool(m) and m.group(1) == today
 
 
 def find_report_ts(messages: list[dict], today: str) -> str | None:
@@ -138,7 +153,8 @@ def post_to_report_thread(api: Api, channel: str, text: str, today: str, *,
         r = api("chat.postMessage", {"channel": channel, "thread_ts": parent, "text": text})
         where = "thread"
     else:
-        note = "ℹ️ 오늘(%s) 자정 수집 보고가 아직 없어 채널에 바로 올립니다.\n" % today
+        # ⚠️ 안내문에 '(YYYY-MM-DD)' 날짜를 넣지 않는다 — 2026-12-02 이 문장이 그날 보고로 오인됐다.
+        note = "ℹ️ 오늘 자정 수집 보고가 아직 없어 채널에 바로 올립니다.\n"
         r = api("chat.postMessage", {"channel": channel, "text": note + text})
         where = "channel"
     print("[report-thread]", where, "ok" if r.get("ok") else "FAIL %s" % r.get("error"))

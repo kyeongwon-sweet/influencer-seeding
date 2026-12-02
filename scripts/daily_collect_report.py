@@ -16,7 +16,7 @@ import sys, os, json, urllib.request, urllib.error, datetime
 from channel_kind import is_banner_channel, is_reach_only_manual_channel
 from platform_kind import has_no_view_metric_host
 from uncollectable_stale_guard import stale_lines, stuck_uncollectable
-from collect_report_thread import report_title, mention_prefix
+from collect_report_thread import find_report_ts, report_title, mention_prefix
 from collector_reasons import account_burst_lines, load_collector_reasons, miss_reason
 
 CHANNEL = "C0B659HEYDV"
@@ -579,6 +579,9 @@ def main():
     # 재발방지(2026-08-27): 리포트를 여러 시각(06:38·07:38·08:38 KST 크론)에 중복 트리거해도
     #   하루 1회만 발송. 같은 날 제목("자정 수집 … 알림 (today)")이 채널에 이미 있으면 생략.
     #   조회 실패(스코프/네트워크) 시엔 '누락 < 중복' 원칙으로 그대로 발송한다. --force면 무시.
+    #   ⚠️ 2026-12-02: 판정은 스레드 찾기와 같은 find_report_ts(제목 형식만 인정) 한 곳에서 한다.
+    #     본문 어디든 '자정 수집'+'(오늘)'이 있으면 보고로 보던 옛 판정이 04:46 경보 안내문을
+    #     오늘 보고로 오인해, 그날 보고가 통째로 생략됐다.
     if not force:
         try:
             hreq = urllib.request.Request(
@@ -586,9 +589,7 @@ def main():
                 headers={"Authorization": "Bearer " + TOK})
             hist = json.load(urllib.request.urlopen(hreq, timeout=20))
             if hist.get("ok"):
-                mark = "(%s)" % today
-                if any(("자정 수집" in (m.get("text") or "")) and (mark in (m.get("text") or ""))
-                       for m in hist.get("messages", [])):
+                if find_report_ts(hist.get("messages") or [], today):
                     print("[idempotency] 오늘(%s) 리포트 이미 채널에 있음 → 발송 생략" % today)
                     return 0
             else:
