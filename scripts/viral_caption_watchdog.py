@@ -28,18 +28,30 @@ import os
 import re
 import sys
 import unicodedata
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import db_probe as db  # noqa: E402
 from collect_report_thread import mention_prefix, post_to_report_thread, slack_api  # noqa: E402
-from kst_dates import kst_date, kst_today  # noqa: E402
+from kst_dates import KST, kst_date, kst_now, kst_today  # noqa: E402
 
 SLACK_TOKEN = os.getenv("INJIBOT_SLACK_TOKEN")
 SLACK_CHANNEL = os.getenv("VIRAL_CAPTION_WATCHDOG_SLACK_CHANNEL", "C0B659HEYDV")  # #빙과_마케팅_스틱바p
 WINDOW_DAYS = 14
 ASSET_MAX_AGE_DAYS = 45
 MAX_LISTED = 10
+
+# 캡션 채움 = dailyAuto 첫 단계(fillCaptionFromAsset) → syncAll로 DB 반영. dailyAuto는 atHour(8)이라
+# 08:00~09:00 사이에 뜨고, DB 반영은 늦어도 11시 전에 끝난다(11월 export 하트비트 08:45~10:44 KST).
+#   · 그날 채움이 덮는 글 = 08:00 KST 전에 등록된 글(트리거가 가장 일찍 떠도 이 글들은 이미 있음)
+#   · 그날 채움이 '끝났다'고 보는 시각 = 11:00 KST
+# 마지막으로 끝난 채움 회차보다 늦게 등록된 글은 아직 채움 전이라 검사하지 않는다(다음 회차에 검사).
+#   2026-12-02 사고: 11:40 예약이 GitHub 지연으로 다음날 04:53에 돌아, 전날 밤 22:48~22:52 등록된
+#   바이럴 15건(채움 전)을 '미적용'으로 알렸다 — 아침 채움 뒤엔 전부 정상.
+#   같은 이유로 아침 08~11시 사이 등록 글도 당일 11:40 검사에서 빼야 한다(채움은 다음날 아침).
+CAPTION_FILL_COVERS_BEFORE = (8, 0)
+CAPTION_FILL_DONE_BY = (11, 0)
+
 
 RULE_SHAPE = re.compile(r"^\[\d\d\.\d\d\]F_")
 DATE_TOKEN = re.compile(r"^\d{6}$")
@@ -59,6 +71,39 @@ def asset_date(asset: str) -> date | None:
         return date(2000 + int(t[:2]), int(t[2:4]), int(t[4:]))
     except ValueError:
         return None
+
+
+def last_caption_fill(now: datetime) -> datetime:
+    """마지막으로 끝난 캡션 채움 회차가 덮는 등록 시각 상한(KST). 이 시각 뒤 등록 글은 아직 채움 전.
+    11:00 KST가 지났으면 오늘 08:00, 아니면 어제 08:00."""
+    local = now.astimezone(KST)
+    done = local.replace(hour=CAPTION_FILL_DONE_BY[0], minute=CAPTION_FILL_DONE_BY[1], second=0, microsecond=0)
+    day = local.date() if local >= done else local.date() - timedelta(days=1)
+    h, m = CAPTION_FILL_COVERS_BEFORE
+    return datetime(day.year, day.month, day.day, h, m, tzinfo=KST)
+
+
+def _parse_ts(value) -> datetime | None:
+    raw = str(value or "").strip().replace("Z", "+00:00")
+    # 소수초 자릿수가 6이 아니면(DB: .98517) 3.11 fromisoformat이 거부할 수 있어 6자리로 맞춘다.
+    raw = re.sub(r"\.(\d+)(?=[+-]\d\d:\d\d$|$)", lambda m: "." + (m.group(1) + "000000")[:6], raw)
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def split_pending_fill(rows: list[dict], fill_at: datetime) -> tuple[list[dict], int]:
+    """(채움 뒤 검사할 행, 마지막 채움 이후 등록돼 아직 채움 전인 행 수)."""
+    ready, pending = [], 0
+    for r in rows:
+        created = _parse_ts(r.get("created_at"))
+        if created is not None and created >= fill_at:
+            pending += 1
+            continue
+        ready.append(r)
+    return ready, pending
 
 
 def miss_reason(row: dict) -> str:
@@ -128,9 +173,12 @@ def main() -> int:
 
     today = date.fromisoformat(args.date)
     env = db.load_env()
-    checked, misses = find_misses(fetch_rows(env, today), today)
+    fill_at = last_caption_fill(kst_now())
+    rows, pending = split_pending_fill(fetch_rows(env, today), fill_at)
+    checked, misses = find_misses(rows, today)
     print("[VIRAL_CAPTION_WATCHDOG]", json.dumps(
         {"date": args.date, "checked": checked, "misses": len(misses),
+         "pending_fill": pending, "last_fill": fill_at.isoformat(),
          "urls": [m.get("url") for m in misses]}, ensure_ascii=False))
     if checked == 0:
         # 분모 0은 '정상'이 아니라 '아무것도 못 봤다'일 수 있다 — 로그로 남긴다(알림은 안 함: 신규 바이럴이 없는 주도 있다).

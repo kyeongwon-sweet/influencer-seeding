@@ -69,3 +69,44 @@ def test_slack_text_lists_urls_and_scope():
     _, misses = find_misses([row(NEW, "진짜 스타성", url="https://www.instagram.com/reel/XYZ/")], TODAY)
     text = slack_text(5, misses)
     assert "1건" in text and "5건 검사" in text and "https://www.instagram.com/reel/XYZ/" in text
+
+
+def test_late_run_skips_rows_registered_after_last_fill():
+    # 2026-12-02 사고 재현: 11:40 예약이 다음날 04:53 KST에 돌았다. 전날 22:48 KST 등록 글은 채움 전.
+    from datetime import datetime
+    from viral_caption_watchdog import KST, last_caption_fill, split_pending_fill
+    now = datetime(2026, 12, 2, 4, 53, tzinfo=KST)
+    fill_at = last_caption_fill(now)
+    assert fill_at == datetime(2026, 12, 1, 8, 0, tzinfo=KST)
+    before_fill = row(NEW, "진짜 스타성", created="2026-11-30T15:00:00+00:00")   # 12-01 00:00 KST
+    after_fill = row(NEW, "초코 디저트 중 원탑인듯 ㅋㅋㅋ", created="2026-12-01T13:52:14.98517+00:00")  # 22:52 KST, 5자리 소수초
+    ready, pending = split_pending_fill([before_fill, after_fill], fill_at)
+    assert pending == 1 and ready == [before_fill]
+
+
+def test_on_time_run_checks_rows_filled_this_morning():
+    from datetime import datetime
+    from viral_caption_watchdog import KST, last_caption_fill, split_pending_fill
+    now = datetime(2026, 12, 2, 11, 40, tzinfo=KST)
+    assert last_caption_fill(now) == datetime(2026, 12, 2, 8, 0, tzinfo=KST)
+    overnight = row(NEW, "진짜 스타성", created="2026-12-01T13:52:14+00:00")
+    ready, pending = split_pending_fill([overnight], last_caption_fill(now))
+    assert pending == 0 and ready == [overnight]
+
+
+def test_on_time_run_skips_rows_registered_during_this_mornings_fill():
+    # 08:00~11:00 사이 등록 글은 오늘 아침 채움이 못 덮었을 수 있다(채움은 내일 아침) → 당일 11:40 검사에서 제외
+    from datetime import datetime
+    from viral_caption_watchdog import KST, last_caption_fill, split_pending_fill
+    fill_at = last_caption_fill(datetime(2026, 12, 2, 11, 40, tzinfo=KST))
+    morning = row(NEW, "초코 디저트 중 원탑인듯 ㅋㅋㅋ", created="2026-12-02T00:30:00+00:00")  # 09:30 KST
+    early = row(NEW, "진짜 스타성", created="2026-12-01T22:59:00+00:00")  # 07:59 KST
+    ready, pending = split_pending_fill([morning, early], fill_at)
+    assert pending == 1 and ready == [early]
+
+
+def test_late_morning_run_before_done_uses_previous_round():
+    # 전날 회차가 오늘 10:30에 밀려 돌면, 오늘 아침 채움이 아직 안 끝났을 수 있어 어제 08:00 기준
+    from datetime import datetime
+    from viral_caption_watchdog import KST, last_caption_fill
+    assert last_caption_fill(datetime(2026, 12, 2, 10, 30, tzinfo=KST)) == datetime(2026, 12, 1, 8, 0, tzinfo=KST)

@@ -31,8 +31,12 @@ from datetime import date, datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import db_probe as db  # noqa: E402
 from collect_report_thread import mention_prefix, post_to_report_thread, slack_api  # noqa: E402
+from kst_dates import kst_now  # noqa: E402
 
 KST = timezone(timedelta(hours=9))
+# 예약은 11:30 KST(자연 분리 실행 10:15 + 버퍼). 이 시각 전에 도는 실행은 GitHub 지연으로
+# 하루를 넘겨 밀린 '전날 회차'다.
+ROUND_START_HOUR = 11
 SLACK_TOKEN = os.getenv("INJIBOT_SLACK_TOKEN")
 SLACK_CHANNEL = os.getenv("EXPORTSTATS_WATCHDOG_SLACK_CHANNEL", "C0B659HEYDV")  # #빙과_마케팅_스틱바p
 
@@ -51,6 +55,14 @@ def latest_exportstats_heartbeat(env) -> dict | None:
     )
     rows = json.loads(body) if body else []
     return rows[0] if rows else None
+
+
+def round_date(now: datetime) -> date:
+    """이 실행이 맡은 날(KST). 예약(11:30)이 GitHub 지연으로 다음날 새벽에 돌면 '오늘'이 바뀌어,
+    아직 시각이 안 된 오늘 아침 export를 미실행으로 오판했다(2026-12-02 04:36 헛알림 — 11:30 예약이
+    17시간 밀림). 11시 전 실행은 전날 회차로 보고 전날 기준으로 판정한다."""
+    local = now.astimezone(KST)
+    return local.date() - timedelta(days=1) if local.hour < ROUND_START_HOUR else local.date()
 
 
 def evaluate(hb: dict | None, today: date) -> dict:
@@ -120,19 +132,20 @@ def send_slack(text: str, today: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--date", default=datetime.now(KST).date().isoformat())
+    parser.add_argument("--date", default=None, help="판정 기준일(KST). 없으면 실행 시각으로 회차 날짜 계산")
     parser.add_argument("--send", action="store_true", help="ALERT 시 Slack 발송")
     args = parser.parse_args()
 
     env = db.load_env()
     hb = latest_exportstats_heartbeat(env)
-    result = evaluate(hb, date.fromisoformat(args.date))
+    today = date.fromisoformat(args.date) if args.date else round_date(kst_now())
+    result = evaluate(hb, today)
     print("[EXPORTSTATS_WATCHDOG]", json.dumps(result, ensure_ascii=False))
     if result["status"] == "ALERT":
         text = slack_text(result)
         print(text)
         if args.send:
-            send_slack(text, args.date)
+            send_slack(text, today.isoformat())
     else:
         print("✅ exportStats 정상 — ", result["reason"])
     return 0
