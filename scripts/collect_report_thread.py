@@ -24,15 +24,18 @@ from typing import Callable
 
 KST = timezone(timedelta(hours=9))
 REPORT_KEYWORD = "자정 수집"
-# 제품군별 기본 담당자(2026-10-19 사용자 지정). 알림에 걸린 글의 제품으로 고른다.
-#   파인트 = 이재원 · 김보나 / 쫀득바 = 김바다 · 권예원
-# 제품을 모르거나 글과 무관한 알림(exportStats 등)은 두 팀 전원 — 누구에게도 안 가는 것보다 낫다.
-# 전체를 한 번에 바꾸려면 GHA 변수 COLLECT_ALERT_ASSIGNEES(쉼표 목록)가 이 표보다 우선한다.
+# 인지봇 태그 담당 — 2026-12-07 팀 결정: 제품과 무관하게 오형선 · 권예원, CC로 황경원.
+#   (자정 수집 스레드에서 이재원 "저/바다님은 삭제해주시고 형선님 추가만(형선+예원)", 퇴사자 제외 요청 →
+#    사용자 "인지봇 태그할 때 오형선, 권예원으로 태그해줘 / CC. 로 황경원도 태그해")
+#   예전(10-19~12-06): 파인트 = 이재원 · 김보나 / 쫀득바 = 김바다 · 권예원.
+#   제품별로 다시 나눌 일이 생기면 아래 표만 고치면 된다(판정 함수는 그대로).
+# 전체를 한 번에 바꾸려면 GHA 변수 COLLECT_ALERT_ASSIGNEES(쉼표 목록)가 이 표보다 우선한다. CC는 그대로 붙는다.
 PRODUCT_ASSIGNEES = {
-    "파인트": ["U09RCJ1B9ML", "U0C0W2V4X4G"],  # 이재원, 김보나
-    "쫀득바": ["U08S4MCC4HY", "U0C7QDL5GHF"],  # 김바다, 권예원
+    "파인트": ["U06BY11D03B", "U0C7QDL5GHF"],  # 오형선, 권예원
+    "쫀득바": ["U06BY11D03B", "U0C7QDL5GHF"],  # 오형선, 권예원
 }
-ALL_ASSIGNEES = [u for ids in PRODUCT_ASSIGNEES.values() for u in ids]
+ALL_ASSIGNEES = list(dict.fromkeys(u for ids in PRODUCT_ASSIGNEES.values() for u in ids))  # 순서 유지·중복 제거
+CC_ASSIGNEES = ["U0B2Y0ZC8QZ"]  # 황경원 — 담당 태그 뒤에 'CC.'로 붙는다
 
 
 def product_group(product: str | None) -> str | None:
@@ -109,8 +112,14 @@ def find_report_ts(messages: list[dict], today: str) -> str | None:
 
 
 def mention_prefix(env: dict | None = None, products=None) -> str:
+    """담당 태그 + 'CC. 황경원' 한 줄 머리말. 예: '<@오형선> <@권예원> CC. <@황경원> '(2026-12-07).
+    담당 목록에 이미 있는 사람은 CC로 또 붙이지 않는다."""
     ids = assignees_for(products, env)
-    return " ".join("<@%s>" % x for x in ids) + " " if ids else ""
+    cc = [u for u in CC_ASSIGNEES if u not in ids]
+    parts = ["<@%s>" % x for x in ids]
+    if cc:
+        parts.append("CC. " + " ".join("<@%s>" % x for x in cc))
+    return " ".join(parts) + " " if parts else ""
 
 
 def slack_api(token: str) -> Api:

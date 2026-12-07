@@ -55,25 +55,41 @@ def test_끝내_보고가_없으면_채널에_바로_올린다_경보유실_금�
     assert "자정 수집 보고가 아직 없어" in api.posts[0]["text"] and "🚨 경보" in api.posts[0]["text"]
 
 
-PINT = ["U09RCJ1B9ML", "U0C0W2V4X4G"]      # 이재원, 김보나
-JJONDEUK = ["U08S4MCC4HY", "U0C7QDL5GHF"]  # 김바다, 권예원
+# 2026-12-07 팀 결정: 인지봇 태그 = 오형선 · 권예원(제품 무관), CC로 황경원.
+#   이재원 "저/바다님은 삭제해주시고 형선님 추가만(형선+예원)" + 퇴사자 제외.
+OH, KWON, HWANG = "U06BY11D03B", "U0C7QDL5GHF", "U0B2Y0ZC8QZ"  # 오형선, 권예원, 황경원(CC)
+TEAM = [OH, KWON]
 
 
-def test_담당자는_제품군별_파인트_이재원김보나_쫀득바_김바다권예원():
-    assert crt.assignees_for(["P말", "P바치", "P혼"], {}) == PINT        # P바치도 파인트(10-16 결정)
-    assert crt.assignees_for(["JD혼", "JD멜"], {}) == JJONDEUK
-    assert crt.assignees_for(["P망", "JD복"], {}) == PINT + JJONDEUK      # 섞이면 두 팀
+def test_담당자는_제품과_무관하게_오형선_권예원():
+    assert crt.assignees_for(["P말", "P바치", "P혼"], {}) == TEAM
+    assert crt.assignees_for(["JD혼", "JD멜"], {}) == TEAM
+    assert crt.assignees_for(["P망", "JD복"], {}) == TEAM      # 섞여도 중복 없이 두 명
 
 
-def test_제품을_모르거나_글과_무관한_알림은_전원():
-    assert crt.assignees_for(None, {}) == PINT + JJONDEUK                 # exportStats 같은 시스템 알림
-    assert crt.assignees_for(["P말", None], {}) == PINT + JJONDEUK        # 하나라도 모르면 놓치지 않게 전원
-    assert crt.assignees_for(["DB딸"], {}) == PINT + JJONDEUK             # 표에 없는 제품군
+def test_제품을_모르거나_글과_무관한_알림도_같은_두_명():
+    assert crt.assignees_for(None, {}) == TEAM                 # exportStats 같은 시스템 알림
+    assert crt.assignees_for(["P말", None], {}) == TEAM
+    assert crt.assignees_for(["DB딸"], {}) == TEAM             # 표에 없는 제품군
+
+
+def test_빠진_사람은_어떤_경로로도_태그되지_않는다():
+    gone = {"U09RCJ1B9ML", "U0C0W2V4X4G", "U08S4MCC4HY"}  # 이재원, 김보나(퇴사), 김바다
+    for products in (None, ["P말"], ["JD혼"], ["P망", "JD복"], ["DB딸"]):
+        text = crt.mention_prefix({}, products)
+        assert not any(u in text for u in gone), text
+
+
+def test_담당_태그_뒤에_CC로_황경원():
+    assert crt.mention_prefix({}, ["JD혼"]) == "<@U06BY11D03B> <@U0C7QDL5GHF> CC. <@U0B2Y0ZC8QZ> "
+    assert crt.mention_prefix({}, None) == "<@U06BY11D03B> <@U0C7QDL5GHF> CC. <@U0B2Y0ZC8QZ> "
 
 
 def test_변수로_전체를_덮어쓸_수_있다():
     assert crt.assignees_for(["P말"], {"COLLECT_ALERT_ASSIGNEES": "UA, UB"}) == ["UA", "UB"]
-    assert crt.mention_prefix({}, ["JD혼"]) == "<@U08S4MCC4HY> <@U0C7QDL5GHF> "
+    assert crt.mention_prefix({"COLLECT_ALERT_ASSIGNEES": "UA, UB"}, ["P말"]) == "<@UA> <@UB> CC. <@U0B2Y0ZC8QZ> "
+    # 덮어쓴 목록에 황경원이 이미 있으면 CC로 또 붙이지 않는다
+    assert crt.mention_prefix({"COLLECT_ALERT_ASSIGNEES": "UA,U0B2Y0ZC8QZ"}, None) == "<@UA> <@U0B2Y0ZC8QZ> "
 
 
 def test_보고_제목은_중복판정_열쇠를_유지한다():
