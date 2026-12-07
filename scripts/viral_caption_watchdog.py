@@ -140,7 +140,70 @@ def find_misses(rows: list[dict], today: date) -> tuple[int, list[dict]]:
     return checked, misses
 
 
-def slack_text(checked: int, misses: list[dict]) -> str:
+# 사람이 고친 캡션(2026-12-07): 연동 시트는 사람이 캡션 칸을 직접 고친 줄을 기록해 두고 자동 채움에서
+# 건너뛴다(fillCaptionFromAsset_ · MANUAL_CAPTION_KEYS_V1). 그 목록을 매일 아침 채움 때 서버에 올린다
+# (/api/ops/manual-caption-keys → jobs 운영 마커). 워치독은 그 목록에 든 줄을 미적용으로 알리지 않는다.
+#   사고: '고디바'를 '초코츄러스'로 사람이 고친 크봉 배너 3건을 12-04부터 매일 '규칙 못 알아봄'으로 알렸다.
+# 추측(캡션이 소재명과 비슷하면 사람이 고친 것)으로 거르지 않는다 — 시트가 실제로 기록한 목록만 믿는다.
+MANUAL_KEYS_MARKER = "apps-script-manual-caption-keys"
+MANUAL_KEYS_MAX_AGE_HOURS = 48  # 채움은 매일 아침. 이틀 넘게 안 들어왔으면 목록을 믿지 않는다.
+_KEY_PATTERNS = (
+    ("ig", re.compile(r"instagram\.com/(?:[^/?#]+/)*(?:p|reels|reel|tv)/([A-Za-z0-9_-]+)", re.I)),
+    ("tt", re.compile(r"tiktok\.com/(?:.*/)?(?:video|photo)/(\d+)", re.I)),
+    ("yt", re.compile(r"youtube\.com/shorts/([A-Za-z0-9_-]{6,})", re.I)),
+    ("yt", re.compile(r"youtu\.be/([A-Za-z0-9_-]{6,})", re.I)),
+)
+
+
+def fetch_manual_keys_marker(env) -> dict | None:
+    body, _ = db._request(env, "jobs", {
+        "select": "payload,updated_at",
+        "type": "eq.monitoring",
+        "payload->>ops_marker": f"eq.{MANUAL_KEYS_MARKER}",
+        "order": "updated_at.desc",
+        "limit": 1,
+    })
+    rows = json.loads(body) if body else []
+    return rows[0] if rows else None
+
+
+def manual_keys_from_marker(marker: dict | None, now: datetime) -> tuple[set[str] | None, str]:
+    """(믿을 수 있는 사람 수정 목록, 상태 설명). 목록이 없거나 오래됐으면 None — 그때는 전부 알린다."""
+    if not marker:
+        return None, "사람이 고친 캡션 목록이 아직 한 번도 안 들어옴"
+    updated = _parse_ts(marker.get("updated_at"))
+    keys = (marker.get("payload") or {}).get("keys")
+    if updated is None or not isinstance(keys, list):
+        return None, "사람이 고친 캡션 목록 형식 이상"
+    if now - updated > timedelta(hours=MANUAL_KEYS_MAX_AGE_HOURS):
+        return None, f"사람이 고친 캡션 목록이 {kst_date(marker.get('updated_at'))} 이후 안 들어옴"
+    return {str(k) for k in keys}, f"사람이 고친 캡션 목록 {len(keys)}건({kst_date(marker.get('updated_at'))} 기준)"
+
+
+def row_link_key(row: dict) -> str:
+    """시트 linkKey_와 같은 키. DB normalized_key(ig:/tt:/yt:…)가 정본, 없으면 URL에서 뽑는다."""
+    key = str(row.get("normalized_key") or "").strip()
+    if key:
+        return key
+    url = str(row.get("url") or "")
+    for prefix, pattern in _KEY_PATTERNS:
+        m = pattern.search(url)
+        if m:
+            return f"{prefix}:{m.group(1)}"
+    return ""
+
+
+def split_manual(misses: list[dict], manual_keys: set[str] | None) -> tuple[list[dict], list[dict]]:
+    """(알릴 행, 사람이 고쳐서 건너뛴 행). 목록을 못 믿으면 아무것도 건너뛰지 않는다."""
+    if not manual_keys:
+        return misses, []
+    keep, skipped = [], []
+    for r in misses:
+        (skipped if row_link_key(r) in manual_keys else keep).append(r)
+    return keep, skipped
+
+
+def slack_text(checked: int, misses: list[dict], manual_note: str = "") -> str:
     lines = [
         f":warning: *바이럴 캡션에 상단 카피 미적용 {len(misses)}건* "
         f"(최근 {WINDOW_DAYS}일 등록 바이럴 {checked}건 검사)",
@@ -152,13 +215,15 @@ def slack_text(checked: int, misses: list[dict]) -> str:
     if len(misses) > MAX_LISTED:
         lines.append(f"• …외 {len(misses) - MAX_LISTED}건")
     lines.append("• 조치: 소재명·채널분류 확인 → 규칙 문제면 Claude에 전달(캡션 규칙 `captionFromAssetName_`).")
+    if manual_note:
+        lines.append(f"• ※ {manual_note} — 사람이 직접 고친 캡션도 섞여 있을 수 있습니다(연동 시트 캡션 채움 확인).")
     return "\n".join(lines)
 
 
 def fetch_rows(env, today: date) -> list[dict]:
     since = (today - timedelta(days=WINDOW_DAYS + 1)).isoformat()  # 여유 1일, 정확한 KST 판정은 find_misses
     return db.fetch_all(env, "sponsored_posts", {
-        "select": "id,url,asset_name,content_summary,channel_type,product_name,created_at",
+        "select": "id,url,normalized_key,asset_name,content_summary,channel_type,product_name,created_at",
         "channel_type": "like.*바이럴*",
         "created_at": f"gte.{since}",
         "order": "id.asc",
@@ -173,18 +238,28 @@ def main() -> int:
 
     today = date.fromisoformat(args.date)
     env = db.load_env()
-    fill_at = last_caption_fill(kst_now())
+    now = kst_now()
+    fill_at = last_caption_fill(now)
     rows, pending = split_pending_fill(fetch_rows(env, today), fill_at)
     checked, misses = find_misses(rows, today)
+    try:
+        manual_keys, manual_status = manual_keys_from_marker(fetch_manual_keys_marker(env), now)
+    except Exception as e:  # 목록 조회 실패 = 목록 없음과 같게(전부 알림) — 워치독 자체는 계속
+        manual_keys, manual_status = None, f"사람이 고친 캡션 목록 조회 실패: {str(e)[:120]}"
+    misses, manual_skipped = split_manual(misses, manual_keys)
     print("[VIRAL_CAPTION_WATCHDOG]", json.dumps(
         {"date": args.date, "checked": checked, "misses": len(misses),
+         "manual_skipped": len(manual_skipped), "manual_list": manual_status,
          "pending_fill": pending, "last_fill": fill_at.isoformat(),
-         "urls": [m.get("url") for m in misses]}, ensure_ascii=False))
+         "urls": [m.get("url") for m in misses],
+         "manual_urls": [m.get("url") for m in manual_skipped]}, ensure_ascii=False))
+    if manual_keys is None:
+        print(f"[WARN] {manual_status} — 사람이 고친 캡션도 그대로 알립니다")
     if checked == 0:
         # 분모 0은 '정상'이 아니라 '아무것도 못 봤다'일 수 있다 — 로그로 남긴다(알림은 안 함: 신규 바이럴이 없는 주도 있다).
         print("[WARN] 검사 대상 0건 — 최근 바이럴 등록이 없거나 조회 조건 확인 필요")
     if misses:
-        text = slack_text(checked, misses)
+        text = slack_text(checked, misses, manual_status if manual_keys is None else "")
         print(text)
         if args.send:
             if not SLACK_TOKEN:
@@ -199,7 +274,7 @@ def main() -> int:
                 if not res.get("ok"):
                     return 1  # 발송 실패는 GHA 빨간불로 드러낸다(조용한 실패 금지)
     else:
-        print(f"✅ 바이럴 캡션 정상 — 검사 {checked}건 중 미적용 0건")
+        print(f"✅ 바이럴 캡션 정상 — 검사 {checked}건 중 미적용 0건 (사람이 고친 캡션 {len(manual_skipped)}건은 제외)")
     return 0
 
 

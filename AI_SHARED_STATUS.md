@@ -1,5 +1,15 @@
 # AI Shared Status
 
+## 🟡 2026-12-07 [Claude repo 수정 → Codex 라이브 Apps Script 반영 대기] 캡션 워치독: 사람이 고친 캡션은 경고하지 않기 (사용자 "응" — 헛경고 정지)
+- **문제:** 크봉 배너 3건(ig:Dgcm75QIZai·DgclzMjH5i9·Dgck7CWEkP7) 캡션을 사람이 `고디바`→`초코츄러스`로 고쳤다(자동화는 소재명에 없는 단어를 못 만든다). 12-02 보호 기능 덕에 자동 채움은 안 덮었지만, 캡션 워치독은 사람 수정 여부를 몰라 12-04부터 매일(지연 회차 포함 하루 2번) "소재명 규칙을 못 알아봄"으로 알렸다.
+- **고침(추측 아님, 시트가 실제 기록한 목록만 사용):**
+  - Apps Script `fillCaptionFromAsset_` 끝에서 `pushManualCaptionKeys_(loadManualCaptionKeys_())` — 사람이 고친 링크 키 목록(`MANUAL_CAPTION_KEYS_V1`)을 통째로(빈 목록 포함) `CONFIG.MANUAL_CAPTION_KEYS_URL`에 POST. 실패해도 채움은 성공(try/catch, 로그 `manual_caption_keys_push_failed`).
+  - 서버 `POST/GET /api/ops/manual-caption-keys`(Bearer CRON_SECRET, middleware 공개 경로 추가) → `jobs`(type=monitoring, payload.ops_marker=`apps-script-manual-caption-keys`) 1행 갱신.
+  - `scripts/viral_caption_watchdog.py`: 미적용 판정 뒤 그 목록에 든 줄(`normalized_key`=시트 linkKey_)은 빼고, 로그에 `manual_skipped`·`manual_urls`. 목록이 없거나 48시간 넘게 안 들어오면 **아무것도 빼지 않고**(전부 알림) Slack에 "사람이 고친 캡션도 섞였을 수 있음 · 목록이 언제 이후 안 들어옴"을 붙인다(조용한 실패 금지).
+- **검증:** 파이썬 18 passed(새 5개), web 963 pass / 1 fail(기존 CRLF 전용 "자가치유는 제품별로 dispatch…"), tsc 0, build OK(webpack; worktree 정션은 turbopack이 거부).
+- **Codex 라이브 할 일(수술식, 전체 덮어쓰기 금지):** ① `CONFIG`에 `MANUAL_CAPTION_KEYS_URL` 한 줄 ② `saveManualCaptionKeys_` 아래 `pushManualCaptionKeys_` 함수 ③ `fillCaptionFromAsset_` 끝의 push try/catch 블록. 시트 쓰기는 없다(목록 전송만). 다음날 아침 dailyAuto가 자동으로 올리지만, 바로 확인하려면 편집기에서 `pushManualCaptionKeys_(loadManualCaptionKeys_())`만 1회 실행 → `GET /api/ops/manual-caption-keys`의 count 확인. **기대: 위 3개 키가 목록에 있어야 한다**(없으면 아침 채움이 고디바로 덮었어야 하므로 목록·채움 둘 중 하나가 이상).
+- **미검증:** 라이브 반영 전까지 워치독은 "목록이 아직 한 번도 안 들어옴" 문구와 함께 3건을 계속 알린다.
+
 ## ✅ 2026-12-07 [Claude 배포] 인지봇 태그 = 오형선·권예원 + CC 황경원 (사용자 지시)
 - **무엇:** 인지봇 태그를 제품과 무관하게 오형선(U06BY11D03B)·권예원(U0C7QDL5GHF)으로 바꾸고, 뒤에 `CC. 황경원`(U0B2Y0ZC8QZ)을 붙인다. 대상은 자정 수집 요약·수집 사각·exportStats·바이럴 캡션 감시다. 이재원·김바다·김보나(퇴사)는 뺐다.
 - **근거:** 12-07 자정 수집 스레드에서 이재원 님이 "저/바다님은 삭제, 형선님 추가(형선+예원)"와 퇴사자 제외를 요청했고, 사용자가 이를 지시했다.

@@ -248,3 +248,36 @@ test("onEdit 처리기가 캡션 편집 기록을 부른다(실패해도 다른 
   const body = appsScript.slice(appsScript.indexOf("function onStatusEdit_("), appsScript.indexOf("function onStatusEdit_(") + 4000);
   assert.match(body, /try \{\s*recordManualCaptionEditOnEdit_\(e, sheet\);/);
 });
+
+// ── 사람이 고친 캡션 목록을 서버로 올린다(2026-12-07: 캡션 워치독이 이 목록의 줄은 경고하지 않게) ──
+test("🚨 캡션 채움 끝에 사람이 고친 목록을 통째로 서버에 올린다(빈 목록도)", () => {
+  const fillSrc = appsScript.slice(appsScript.indexOf("function isNewViralAssetFormat_("), appsScript.indexOf("// 캡션 열만 수동 재적용할 때"));
+  const sent: Array<{ url: string; body: { keys: string[]; source: string } }> = [];
+  const run = (manual: string[], code = 200) => {
+    const { PropertiesService } = makeProps(manual);
+    const logs: string[] = [];
+    const sheet = { getLastRow: () => 1 };
+    const fn = new Function("getSheet_", "findHeaderCol_", "writeColumnRuns_", "Logger", "CONFIG", "PropertiesService", "linkKey_", "UrlFetchApp", "authHeaders_",
+      `${src}\n${fillSrc}\nreturn fillCaptionFromAsset_;`)(
+      () => ({ getLastRow: () => 2, getRange: () => ({ getValues: () => [["", "", ""]] }) }),
+      (_s: unknown, names: string[]) => ({ 소재명: 5, 캡션: 13, 채널분류: 4, 게시물URL: 2 } as Record<string, number>)[names[0]] ?? null,
+      () => 0,
+      { log: (m: string) => logs.push(m) },
+      { DATA_START_ROW: 2, MANUAL_CAPTION_KEYS_URL: "https://example.test/api/ops/manual-caption-keys" },
+      PropertiesService,
+      keyOf,
+      { fetch: (url: string, opt: { payload: string }) => { sent.push({ url, body: JSON.parse(opt.payload) }); return { getResponseCode: () => code, getContentText: () => "{}" }; } },
+      () => ({ Authorization: "Bearer x" }),
+    );
+    void sheet;
+    return { ok: fn(), logs };
+  };
+  assert.equal(run(["ig:Dgcm75QIZai", "ig:DgclzMjH5i9"]).ok, true);
+  assert.deepEqual(sent.at(-1), { url: "https://example.test/api/ops/manual-caption-keys", body: { keys: ["ig:Dgcm75QIZai", "ig:DgclzMjH5i9"], source: "fillCaptionFromAsset" } });
+  run([]);
+  assert.deepEqual(sent.at(-1)!.body.keys, []);
+  // 서버가 실패해도 캡션 채움은 성공으로 끝나고 로그만 남긴다.
+  const failed = run(["ig:A"], 500);
+  assert.equal(failed.ok, true);
+  assert.ok(failed.logs.some((l) => l.startsWith("manual_caption_keys_push_failed")));
+});

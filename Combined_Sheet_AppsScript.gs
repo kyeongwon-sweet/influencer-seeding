@@ -45,6 +45,7 @@ const CONFIG = {
   COLLECTION_STATUS_URL: "https://influencer-seeding-mu.vercel.app/api/ops/collection-status", // exportStats 전 대상일 자정수집 완료 마커 확인
   EXPORT_STATS_HEARTBEAT_URL: "https://influencer-seeding-mu.vercel.app/api/ops/automation-heartbeat", // exportStats 완료 마커(DB ops_daily_runs)
   DB_SHEET_SYNC_ALERT_URL: "https://influencer-seeding-mu.vercel.app/api/ops/db-sheet-sync-alert", // DB→시트 독립 동기화 실패 Slack 경고
+  MANUAL_CAPTION_KEYS_URL: "https://influencer-seeding-mu.vercel.app/api/ops/manual-caption-keys", // 사람이 고친 바이럴 캡션 목록 → 캡션 워치독이 건너뜀
   HEADER_ROW: 1,
   DATA_START_ROW: 2,
   STATUS_HEADER: "등록상태",
@@ -2336,6 +2337,14 @@ function fillCaptionFromAsset_() {
   }
   const written = writeColumnRuns_(sheet, capCol, edits, lastRow);
   Logger.log("caption_from_asset " + JSON.stringify({ changed: written }));
+  // 이번 채움이 건너뛴 '사람이 고친 캡션' 목록을 DB에도 올린다 → 캡션 워치독이 그 줄을 경고하지 않는다
+  // (2026-12-07: 고디바→초코츄러스로 사람이 고친 크봉 배너 3건을 워치독이 12-04부터 매일 '규칙 못 알아봄'으로 알림).
+  // 실패해도 캡션 채움은 성공으로 둔다 — 워치독이 목록 날짜가 오래됐다고 따로 알린다.
+  try {
+    pushManualCaptionKeys_(loadManualCaptionKeys_());
+  } catch (err) {
+    Logger.log("manual_caption_keys_push_failed " + (err && err.message));
+  }
   return true;
 }
 
@@ -2357,6 +2366,20 @@ function loadManualCaptionKeys_() {
 
 function saveManualCaptionKeys_(keys) {
   PropertiesService.getScriptProperties().setProperty(MANUAL_CAPTION_PROP_, JSON.stringify(keys.slice(-MANUAL_CAPTION_MAX_)));
+}
+
+// 사람이 고친 캡션 목록(링크 키)을 서버에 통째로 올린다. 빈 목록도 올린다(= '오늘 목록 확인했고 0건').
+function pushManualCaptionKeys_(keys) {
+  const res = UrlFetchApp.fetch(CONFIG.MANUAL_CAPTION_KEYS_URL, {
+    method: "post",
+    contentType: "application/json",
+    headers: authHeaders_(),
+    payload: JSON.stringify({ keys: keys, source: "fillCaptionFromAsset" }),
+    muteHttpExceptions: true,
+  });
+  const code = res.getResponseCode();
+  if (code !== 200) throw new Error("manual caption keys API " + code + ": " + res.getContentText().slice(0, 200));
+  Logger.log("manual_caption_keys_pushed " + JSON.stringify({ count: keys.length }));
 }
 
 function recordManualCaptionEditOnEdit_(e, sheet) {
