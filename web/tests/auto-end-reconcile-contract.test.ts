@@ -46,6 +46,9 @@ test("collection dispatches auto-end right after it finishes, for the day after 
   assert.ok(step, "cron-daily-collect.yml에 '수집 완료 후 자동종료 실행' 단계가 없다");
   assert.match(step, /steps\.collection_complete\.outcome == 'success'/);
   assert.match(step, /steps\.collect\.outcome == 'success'/);
+  // 2026-12-08: 보충 수집마다 부르면 하루 5번(4번은 종료 0건) 조회수 기록 전체를 읽는다 → 주 수집만.
+  const condition = step.split("\n").find((line) => line.trim().startsWith("if:")) ?? "";
+  assert.match(condition, /steps\.role\.outputs\.role == 'primary'/, "주 수집이 끝났을 때만 불러야 한다");
   assert.match(step, /KDATE: \$\{\{ steps\.check\.outputs\.kdate \}\}/);
   assert.match(step, /target=\$\(TZ=Asia\/Seoul date -d "\$\{KDATE\} \+ 1 day" \+%F\)/);
   assert.match(step, /gh workflow run auto-end-reconcile\.yml[^\n]*-f target_date="\$\{target\}" -f apply=true/);
