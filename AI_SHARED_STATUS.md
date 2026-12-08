@@ -1,6 +1,7 @@
 # AI Shared Status
 
-## 🟡 2026-12-08 [Claude DB 1행 수정 · 사용자 승인 "같은 방식"] mist8mist 삭제 후 재게시 — 시트 1칸 남음(Codex)
+## ✅ 2026-12-08 [Claude DB 1행 수정 · Codex 시트 1칸 확인] mist8mist 삭제 후 재게시 — 옛 비용 0
+- **Codex 라이브 시트 반영(11:24 KST):** 게시물 키로 찾아 옛 글(현재 5713행) `G5713`에만 11,100 → 숫자 0 입력. `트래킹 종료`·행 유지. 새 글(현재 5696행)과 옛 글 각 221열 전후 대조: 새 행 전체 무변경, 옛 행의 다른 입력값 무변경. `J5713`은 동일 수식의 표시 결과만 101.83 → 0.00. DB·자동 동기화는 건드리지 않았다. 두 행 전체 전후 기록은 로컬(미커밋) `data/output/mist8mist_sheet_cost_20261208.{before,after}.json`.
 - **조치(1행, id+url 이중조건):** 옛 글 `sponsored_posts 9ecd6d04…` `ig:Df7AhZ1J2sH`(P바치, 무상시딩) `cost 11100→0`, `manual_fields=['ended_at','cost']`. `ended_at=2026-11-22`(이미 자동 삭제종료)·게시일·통계 3행(마지막 11-21 109회) 그대로. 새 글 `ig:DgC5zx6JCzL`(1f5d684e…) 무변경 확인. 백업: 세션 스크래치 `backup_9ecd6d04.json`. 11-25에 적은 '엄격삭제+시트 행 삭제' 안은 폐기(good.thing.z와 같은 '기록 남기고 비용 0'으로 결정).
 - **⚠️ 남은 1칸(Codex 라이브 시트):** 비용은 시트가 정본(`sponsored-write.ts` SHEET_WINS에 `cost`)이라, 시트의 옛 줄(11-25 기준 5714행, '트래킹 종료') 비용칸이 11,100인 채면 다음 syncAll이 DB를 11,100으로 되돌리고 `cost` 잠금도 지운다. 행 번호 말고 링크 `instagram.com/p/Df7AhZ1J2sH`로 줄을 찾아 비용칸만 0으로(빈칸 금지: 빈칸이면 시트 표시가 계속 어긋남). 쓰기 전 baseline, 쓴 뒤 같은 줄·새 글 줄(`DgC5zx6JCzL`) 재감사. 줄 삭제 금지(pullFromDB가 다시 붙임). **미검증:** 오늘 그 줄 비용칸 실물값.
 - 동기화 후 확인: DB 옛 행 `cost=0` 유지.
