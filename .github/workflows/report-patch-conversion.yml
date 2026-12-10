@@ -29,7 +29,7 @@ on:
         options: [jd, kbong, pbachi]
         default: jd
       overwrite:
-        description: "바치케만: true면 7일 안 된 리포트의 전환 값도 지금 메타 값으로 덮어쓰기"
+        description: "true면 이미 들어간 전환 값도 지금 값으로 덮어쓰기(바치케=메타, 쫀득바·크런치봉봉=시트 — 시트 전환 정의 변경 시 일괄 정정용)"
         required: false
         type: boolean
         default: false
@@ -41,7 +41,7 @@ concurrency:
 jobs:
   patch:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30   # 전체 발송분 일괄 정정(OVERWRITE, 날짜 100+개) 대비
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -57,6 +57,7 @@ jobs:
           DATES: ${{ github.event.inputs.dates }}
           # 스케줄 실행은 inputs가 없으므로 적용 모드로 고정
           DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || github.event.inputs.dry_run }}
+          OVERWRITE: ${{ github.event.inputs.overwrite || 'false' }}   # 수동 전용(예약 실행은 inputs 없음 → false)
           AUTO_DAYS: "5"
         run: python scripts/patch_report_conversion.py
       # 크봉(2026-11-25~). 전환 = [인지_크봉바] 탭 '전환 노출수'(쫀득바와 같은 시트 방식). 앞 단계가 실패해도 돈다.
@@ -69,6 +70,7 @@ jobs:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           DATES: ${{ github.event.inputs.dates }}
           DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || github.event.inputs.dry_run }}
+          OVERWRITE: ${{ github.event.inputs.overwrite || 'false' }}   # 수동 전용(예약 실행은 inputs 없음 → false)
           AUTO_DAYS: "5"
         run: python scripts/patch_report_conversion.py
       # 바치케(2026-10-27~). 쫀득바 단계가 실패해도(어느 날짜 조회 실패 등) 이 단계는 돈다.

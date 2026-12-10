@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -340,9 +341,12 @@ def test_main_meta_final_overwrite_only_after_7_days(monkeypatch):
     assert len(edits) == 1 and "    전환 조회수 *+81,038*" in edits[0]
     # 수동 OVERWRITE=true면 나이와 무관하게
     assert len(_run_main(monkeypatch, prc, "pbachi", recent, BACHI_WITH_CONV, 81038, overwrite="true")) == 1
-    # 쫀득바(시트 출처)는 기존 값을 절대 덮어쓰지 않는다
+    # 쫀득바(시트 출처)는 예약·기본 실행에선 기존 값을 덮어쓰지 않는다.
+    #   수동 OVERWRITE=true만 시트 현재값으로 교체(2026-12-10 트위터 전환 노출수→참여수 정의 변경 일괄 정정).
     jd = REPORT.replace("    유튜브 *+144,255*  CPV 15.8원\n", "    유튜브 *+144,255*  CPV 15.8원\n    전환 조회수 *+1,000*\n")
-    assert _run_main(monkeypatch, prc, "jd", old, jd, 2000, overwrite="true") == []
+    assert _run_main(monkeypatch, prc, "jd", old, jd, 2000) == []
+    jd_edits = _run_main(monkeypatch, prc, "jd", old, jd, 2000, overwrite="true")
+    assert len(jd_edits) == 1 and "    전환 조회수 *+2,000*" in jd_edits[0]
 
 
 def test_meta_awareness_values_zero_is_real_but_error_is_blank():
@@ -354,3 +358,26 @@ def test_meta_awareness_values_zero_is_real_but_error_is_blank():
     assert v({"account": "awareness", "error": "Meta Graph 오류"}) is None
     assert v({"account": "main", "total": {"thruplay": 5, "spend": 5}}) is None   # 계정 혼동 방지
     assert v(None) is None
+
+
+def test_sheet_product_overwrite_replaces_existing_value():
+    """2026-12-10: 시트 전환 정의 변경(트위터 노출수→참여수) 시 발송분 전환 값 일괄 교체 — 시트 제품도 OVERWRITE로 교체."""
+    from patch_report_conversion import replace_conversion_value
+    text = ("📈 *쫀득바 조회수 일일 증분* `(2026-12-05)`\n오늘 총 증분 *+777,497*\n"
+            "🎯 *일 190만 목표* 41% · 미달 -1,122,503\n\n• *인지 광고*  `CPV는 일일 기준`\n"
+            "    틱톡 *+27,982*  CPV 5.0원\n    전환 조회수 *+598,690*\n")
+    new, info = replace_conversion_value(text, 300000)
+    assert "    전환 조회수 *+300,000*" in new and "오늘 총 증분 *+478,807*" in new
+    assert info["old_conv"] == 598690 and info["new_total"] == 478807
+    assert "틱톡 *+27,982*" in new   # 다른 줄은 그대로
+    same, why = replace_conversion_value(text, 598690)
+    assert same is None and "같음" in why
+
+
+def test_overwrite_wired_for_sheet_products():
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "patch_report_conversion.py"), encoding="utf-8").read()
+    assert "if (meta or overwrite) and CONV_VALUE_RE.search(text):" in src
+    assert "if meta and not overwrite and age < FINAL_AGE_DAYS:" in src
+    wf = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows",
+                           "report-patch-conversion.yml"), encoding="utf-8").read()
+    assert wf.count("OVERWRITE: ${{ github.event.inputs.overwrite || 'false' }}") == 3   # 쫀득바·크런치봉봉·바치케

@@ -10,7 +10,8 @@ update_ts 재생성을 쓰면 늦게 등록된 게시물의 첫 측정 몰림 �
 env: SLACK_BOT_TOKEN, APP_URL, CRON_SECRET, DATES(쉼표 구분 YYYY-MM-DD), DRY_RUN("true"면 미편집)
      DATES가 비면(스케줄 실행) 최근 AUTO_DAYS일(기본 5, KST 어제부터)을 본다 — 전환 탭은 주말분을
      다음 주에 몰아 채우는 경우가 있어 넉넉히 잡는다. 이미 전환 줄이 있거나 시트가 비어 있으면 건너뛴다.
-     OVERWRITE("true"면 전환 출처가 메타인 제품의 기존 전환 값을 나이와 무관하게 메타 값으로 교체 — 수동용)
+     OVERWRITE("true"면 이미 들어간 전환 값을 지금 출처 값(메타/시트)으로 교체 — 수동용. 메타는 나이 무관.
+       시트 제품도 2026-12-10부터 가능: 팀이 시트 전환 정의를 바꿨을 때(트위터 전환 '노출수→참여수') 발송분 일괄 정정용)
 
 바치케(전환 출처=메타 광고 관리자, 2026-10-27 사용자 결정 "일주일 기준으로 최종 데이터로 엎어줘"):
   ① '미집계' 줄은 메타 값으로 채우고 ② 리포트 대상일이 FINAL_AGE_DAYS(7)일 이상 지났으면 메타 확정값과
@@ -236,7 +237,8 @@ def main():
         sys.exit(1)
     meta = PRODUCTS[PRODUCT]["conv"] == "meta"
     src = "메타 광고 관리자" if meta else "시트"
-    final = (" / 확정값 덮어쓰기 " + ("강제" if overwrite else f"{FINAL_AGE_DAYS}일 경과분")) if meta else ""
+    final = (" / 확정값 덮어쓰기 " + ("강제" if overwrite else f"{FINAL_AGE_DAYS}일 경과분")) if meta \
+        else (" / 기존 전환 값도 시트 값으로 교체" if overwrite else "")
     print(f"모드: {'DRY_RUN(편집 안 함)' if dry else 'APPLY'} / 제품 {PRODUCTS[PRODUCT]['title']} / 전환 출처 {src}{final}"
           f" / 채널 {CHANNEL} / 대상 {dates}")
     failed = 0
@@ -262,9 +264,9 @@ def main():
             continue
         msg = hits[0]
         text = msg.get("text") or ""
-        if meta and CONV_VALUE_RE.search(text):
+        if (meta or overwrite) and CONV_VALUE_RE.search(text):
             age = report_age_days(date, now_utc)
-            if not overwrite and age < FINAL_AGE_DAYS:
+            if meta and not overwrite and age < FINAL_AGE_DAYS:
                 print(f"[{date}] ts={msg['ts']} 건너뜀: 전환 값 있음, 확정 덮어쓰기는 {FINAL_AGE_DAYS}일 뒤(현재 {age}일)")
                 continue
             new, info = replace_conversion_value(text, conv)
@@ -274,7 +276,7 @@ def main():
             print(f"[{date}] ts={msg['ts']} 건너뜀: {info}")
             continue
         goal_txt = f" | 목표 {info['pct']}% · {info['tail']}" if info["pct"] else ""
-        was = f" (기존 +{f(info['old_conv'])} → 확정값)" if "old_conv" in info else ""
+        was = f" (기존 +{f(info['old_conv'])} → {'확정값' if meta else '시트 현재값'})" if "old_conv" in info else ""
         print(f"[{date}] ts={msg['ts']} 전환 +{f(info['conv'])}{was} | 총 증분 {f(info['old_total'])} → {f(info['new_total'])}{goal_txt}")
         if dry:
             continue
