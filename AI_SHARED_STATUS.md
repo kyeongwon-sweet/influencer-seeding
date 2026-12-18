@@ -1,6 +1,9 @@
 # AI Shared Status
 
-## 🟡 2026-12-18 [Claude repo 수정·배포 / Codex 라이브 Apps Script 1줄 대기] 오늘의집(ohou.se) 글 DB 등록 → 수기 조회수로 리포트·대시보드 포함 (사용자 "응 그렇게 고치자")
+## ✅ 2026-12-18 [Claude repo 수정·배포 / Codex 라이브 1줄·DB 등록 확인] 오늘의집(ohou.se) 글 DB 등록 → 수기 조회수로 리포트·대시보드 포함 (사용자 "응 그렇게 고치자")
+- **라이브 반영(Codex):** 기존 `01_연동시트_자동동기화`의 `ALLOWED_URL_RE` 한 줄만 `49c86b37`과 같게 변경. 다시 읽어 기존 10파일의 비대상 소스 무변경 확인.
+- **등록 실증:** 09:59:16~10:00:09 KST `syncNew` 1회(4줄 등록상태 공백 확인 후). 로그 신규 추가 4·기존 행 변경 0·수식 보강 0. 시트 네 줄의 등록상태 ✅ 확인, DB `sponsored_posts`의 오늘의집 주소 0→4(동일 URL/계정 4건, 중복 0; card_collections ID 1012617239·1012682349·1012770665·1012918498). 조회수는 여전히 수기 전용.
+- **별도 링크 점검 확인:** 라이브 `VALID_URL_PATTERN`·`inspectUrl_`에 오늘의집 도메인 없음. 현재 B6277:B6280 네 링크가 연한 빨강으로 표시된 것도 실물 확인. 사용자 요청 범위가 확인이므로 별도 프로젝트 코드·트리거·시트 색/댓글은 변경하지 않았다.
 - **배경:** 시트 6277~6280행 오늘의집 미러링 4줄(mist8mist·cocoanuna_home·코코찐·_jellyprin, `contents.ohou.se/contents/card_collections/<숫자>`)이 '트래킹 중'인데 허용 주소에 `ohou.se`가 없어 DB 등록 0건 → 사람이 조회수를 적어도 리포트·대시보드에 안 닿음. 같은 날 오전 `97e33adc`는 "추가 안 되니 오류로 보지 마" 지시로 링크 오류 목록에서만 뺐고, 오후에 사용자가 등록하는 쪽으로 결정.
 - **자동 수집은 아직 없음:** 로그인 없이 화면에 '조회 43'(mist8mist)이 보이고 페이지 데이터에 `viewCount`가 있으나, 서버에서 바로 요청하면 403(차단). 자동 수집은 별도 결정(유료 수집 도구 필요, 성공 보장 없음). 그때까지 네이버처럼 **수기 전용**.
 - **수정(repo):** 허용 정규식 4곳에 `ohou\.se` 추가 — `web/lib/url-utils.ts`·`web/lib/sheet-banner-reach.ts`·`scripts/import_linked_sheet_stats.py`·`Combined_Sheet_AppsScript.gs`. 수기 전용 매체 목록(`platform_kind.py`·`platform-kind.ts`·`view_tracking_watchdog.py`·`inspect_monitoring_status.py`·`notify_status.py`)에 `ohou.se/` 추가 → 미수집 알림·재시도 큐에서 제외, 리포트 매체 표기 '오늘의집'. `sheet_link_errors.py` 예외는 유지(라이브 반영 전 재알림 방지), 주석만 갱신. 시트·서버·파이썬 세 곳 URL 키 일치 확인(`contents.ohou.se/contents/card_collections/1012617239`).
