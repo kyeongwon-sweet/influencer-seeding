@@ -30,6 +30,7 @@ class NoViewMetricHostTest(unittest.TestCase):
             "facebook.com": "https://www.facebook.com/a/videos/1",
             "naver.com": "https://blog.naver.com/a/1",
             "naver.me/": "https://naver.me/GzdNQMv2",
+            "ohou.se/": "https://contents.ohou.se/contents/card_collections/1012617239",
             "kakao.com": "https://shortform.kakao.com/contents/x/",
         }
         self.assertEqual(set(samples), set(NO_VIEW_METRIC_HOSTS),

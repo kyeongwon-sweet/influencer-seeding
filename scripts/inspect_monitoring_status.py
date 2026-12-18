@@ -64,6 +64,7 @@ def is_uncollectable_play_platform(post: dict[str, Any]) -> bool:
         or "naver.com" in url
         or "naver.me/" in url
         or "kakao.com" in url
+        or "ohou.se/" in url
     )
 
 

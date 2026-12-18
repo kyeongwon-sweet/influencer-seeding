@@ -22,7 +22,8 @@ from __future__ import annotations
 from typing import Any
 
 # 조회수(재생수) 지표를 애초에 제공하지 않는 매체. 미수집이 '정상'인 유일한 매체 사유다.
-NO_VIEW_METRIC_HOSTS = ("threads.", "facebook.com", "naver.com", "naver.me/", "kakao.com")
+# 오늘의집(ohou.se)은 화면엔 조회수가 있으나 서버 요청이 403으로 막혀 자동 수집 수단이 없다 → 네이버처럼 수기 전용으로 여기 둔다(2026-12-18).
+NO_VIEW_METRIC_HOSTS = ("threads.", "facebook.com", "naver.com", "naver.me/", "kakao.com", "ohou.se/")
 
 VIEW_PLATFORMS = {"instagram", "youtube", "tiktok", "x"}
 

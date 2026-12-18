@@ -51,6 +51,11 @@ test("네이버 단축링크(naver.me)는 게시물이다 — 2026-11-16 사용�
   assert.equal(classifySheetPostUrl("naver.me/GzdNQMv2"), "post");
 });
 
+test("오늘의집(ohou.se)은 게시물이다 — 2026-12-18 사용자 결정, 수기 조회수로 리포트에 포함", () => {
+  assert.equal(classifySheetPostUrl("https://contents.ohou.se/contents/card_collections/1012617239"), "post");
+  assert.equal(classifySheetPostUrl("contents.ohou.se/contents/card_collections/1012617239"), "post");
+});
+
 // ── 감사 ─────────────────────────────────────────────────────────────
 test("🚨 게시물 주소인데 DB에 없으면 시트에만 있는 행으로 잡는다(사고 재현)", () => {
   const r = audit([row({ url: "instagram.com/reel/DeVzfGRBw_l/", urlKind: "post", label: "0r_jeong" })]);
