@@ -9,12 +9,16 @@ DB에 등록되지 않았고(시트 상태 '오류'), 조회수가 한 번도 �
 같은 정규화(notify_status `_canon_url` → delete_specific_sponsored_post `post_identity`, 서버
 normalizeUrl·postIdentityKey의 파이썬 이식 — 계약 테스트로 유지)를 쓴다.
 읽기 전용(시트 값 API + 이미 읽은 DB 목록). 실패해도 리포트 본연의 집계는 그대로 간다.
+
+예외(2026-12-18 사용자 지시 "오늘의 집 게시글은 추가안되니까 오류로 보지마"): 오늘의집 미러링 줄은
+원래 DB에 등록하지 않는 사이트라 오류로 세지 않는다(`NOT_TRACKED_DOMAINS`).
 """
 from __future__ import annotations
 
 import re
 from datetime import date, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 from delete_specific_sponsored_post import post_identity
 from import_linked_sheet_stats import EXCEL_EPOCH, FIELD_BY_HEADER, normalize_header
@@ -23,6 +27,26 @@ from notify_status import _canon_url
 # 이 기간보다 오래된 미등록 줄은 '이미 아는 것'(예: 2025 다음카페·프로필 링크)으로 보고 한 줄 요약만 — 태그 안 함.
 RECENT_DAYS = 30
 MAX_LISTED = 30
+
+# 원래 트래킹하지 않는 사이트. 시트에 적어 두기만 하고 DB에는 등록하지 않는다 → '시트 링크 오류'가 아니다.
+#   ohou.se = 오늘의집(미러링 줄, 예: contents.ohou.se/contents/card_collections/…). 2026-12-18 사용자 지시.
+#   12-18 기준 시트 4줄(6277~6280행), DB 등록 이력 0건.
+# 주소의 사이트 이름(호스트)이 이 도메인이거나 그 하위 도메인일 때만 뺀다. 주소 안에 글자만 섞인
+# 다른 사이트(예: 인스타 주소 뒤 ?ref=ohou.se)는 그대로 오류로 센다.
+NOT_TRACKED_DOMAINS = ("ohou.se",)
+
+
+def is_not_tracked_site(url: str) -> bool:
+    raw = str(url or "").strip()
+    if not raw:
+        return False
+    if "://" not in raw:
+        raw = "https://" + raw
+    try:
+        host = (urlsplit(raw).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return False
+    return any(host == d or host.endswith("." + d) for d in NOT_TRACKED_DOMAINS)
 
 
 def link_key(url: str) -> str:
@@ -79,7 +103,7 @@ def find_link_errors(rows: list[list[Any]], db_urls: list[str], today: date) -> 
     recent, old = [], []
     for idx, row in enumerate(rows[1:], start=2):
         url = cell(row, "url")
-        if not url or link_key(url) in known:
+        if not url or is_not_tracked_site(url) or link_key(url) in known:
             continue
         posted = sheet_date(row[cols["posted_at"]] if "posted_at" in cols and cols["posted_at"] < len(row) else "")
         item = {

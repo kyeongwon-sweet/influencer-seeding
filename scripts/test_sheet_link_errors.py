@@ -1,7 +1,7 @@
 """sheet_link_errors — 연동 시트에 있는데 DB에 없는 줄(트래킹 안 됨) 판정. 예시는 2026-12 실제 시트 줄."""
 from datetime import date
 
-from sheet_link_errors import find_link_errors, link_hint, section_text
+from sheet_link_errors import find_link_errors, is_not_tracked_site, link_hint, section_text
 
 TODAY = date(2026, 12, 2)
 HDR = ["업로드일", "게시물URL", "채널명", "채널분류", "소재명", "상품명", "비용", "누적 조회수", "증분값", "CPV",
@@ -63,3 +63,32 @@ def test_section_lists_row_url_and_old_summary():
     assert "시트 링크 오류" in text and "1건" in text
     assert "2행" in text and "Ufo__blue" in text and "instagram.com/share/BAPi4Kx-ZR" in text
     assert "미등록 1건" in text and "3행" in text
+
+
+def test_ohou_mirror_rows_are_not_link_errors():
+    # 12-18 사용자 지시 "오늘의 집 게시글은 추가안되니까 오류로 보지마" — 12-18 리포트에 실제로 뜬 4줄(6277~6280행)
+    rows = [HDR,
+            r("2026. 11. 23.", "https://contents.ohou.se/contents/card_collections/1012617239",
+              acc="mist8mist(미러링/오늘의집)", ct="무상시딩 (영상)", prod=""),
+            r("2026. 11. 27.", "https://contents.ohou.se/contents/card_collections/1012682349",
+              acc="cocoanuna_home(미러링/오늘의집)", ct="무상시딩 (피드)", prod="JD혼"),
+            r("2026. 12. 14.", "https://contents.ohou.se/contents/card_collections/1012918498",
+              acc="_jellyprin(미러링/오늘의집)", ct="무상시딩 (피드)", prod="JD혼"),
+            r("2025. 6. 1.", "https://ohou.se/projects/123456", acc="오래된 오늘의집"),     # 30일 넘은 줄도 빠짐
+            r("2026. 12. 1.", "https://www.instagram.com/share/BAPi4Kx-ZR/")]               # 진짜 오류는 그대로
+    recent, old = find_link_errors(rows, DB, TODAY)
+    assert [x["row"] for x in recent] == [6]
+    assert old == []
+
+
+def test_not_tracked_site_matches_the_site_name_only():
+    assert is_not_tracked_site("https://contents.ohou.se/contents/card_collections/1012617239")
+    assert is_not_tracked_site("https://ohou.se/projects/123")
+    assert is_not_tracked_site("https://OHOU.SE/x")
+    assert is_not_tracked_site("contents.ohou.se/contents/card_collections/1")   # https:// 빠뜨린 줄
+    # 주소 안에 글자만 섞인 다른 사이트는 오류로 남아야 한다
+    assert not is_not_tracked_site("https://www.instagram.com/p/DgaD2nLEo4X/?ref=ohou.se")
+    assert not is_not_tracked_site("https://notohou.se/x")
+    assert not is_not_tracked_site("https://ohou.se.example.com/x")
+    assert not is_not_tracked_site("https://m.cafe.daum.net/x/1")
+    assert not is_not_tracked_site("")
