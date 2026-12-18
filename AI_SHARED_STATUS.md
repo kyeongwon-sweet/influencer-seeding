@@ -1,5 +1,13 @@
 # AI Shared Status
 
+## 🟡 2026-12-18 [Claude repo 수정·배포 / Codex 라이브 Apps Script 1줄 대기] 오늘의집(ohou.se) 글 DB 등록 → 수기 조회수로 리포트·대시보드 포함 (사용자 "응 그렇게 고치자")
+- **배경:** 시트 6277~6280행 오늘의집 미러링 4줄(mist8mist·cocoanuna_home·코코찐·_jellyprin, `contents.ohou.se/contents/card_collections/<숫자>`)이 '트래킹 중'인데 허용 주소에 `ohou.se`가 없어 DB 등록 0건 → 사람이 조회수를 적어도 리포트·대시보드에 안 닿음. 같은 날 오전 `97e33adc`는 "추가 안 되니 오류로 보지 마" 지시로 링크 오류 목록에서만 뺐고, 오후에 사용자가 등록하는 쪽으로 결정.
+- **자동 수집은 아직 없음:** 로그인 없이 화면에 '조회 43'(mist8mist)이 보이고 페이지 데이터에 `viewCount`가 있으나, 서버에서 바로 요청하면 403(차단). 자동 수집은 별도 결정(유료 수집 도구 필요, 성공 보장 없음). 그때까지 네이버처럼 **수기 전용**.
+- **수정(repo):** 허용 정규식 4곳에 `ohou\.se` 추가 — `web/lib/url-utils.ts`·`web/lib/sheet-banner-reach.ts`·`scripts/import_linked_sheet_stats.py`·`Combined_Sheet_AppsScript.gs`. 수기 전용 매체 목록(`platform_kind.py`·`platform-kind.ts`·`view_tracking_watchdog.py`·`inspect_monitoring_status.py`·`notify_status.py`)에 `ohou.se/` 추가 → 미수집 알림·재시도 큐에서 제외, 리포트 매체 표기 '오늘의집'. `sheet_link_errors.py` 예외는 유지(라이브 반영 전 재알림 방지), 주석만 갱신. 시트·서버·파이썬 세 곳 URL 키 일치 확인(`contents.ohou.se/contents/card_collections/1012617239`).
+- **검증:** web 965 중 964 통과(실패 1 = 알려진 윈도우 CRLF 전용 '자가치유' 테스트), tsc 0, next build 통과, pytest 717 통과.
+- **📮 Codex 할 일:** 라이브 `01_연동시트_자동동기화`의 `ALLOWED_URL_RE` 한 줄만 `...|naver\.me|ohou\.se)\/` 로 교체(전체 덮어쓰기 금지, 라이브본 먼저 읽기). 링크 점검 스크립트(별도 프로젝트)가 오늘의집 줄을 오류 색으로 칠하는지도 확인. 반영 후 다음 동기화에서 4줄이 DB에 생기는지(`url like *ohou.se*` 4건) 확인.
+- **주의:** `ohou.se/…` 와 `contents.ohou.se/…` 는 다른 키라 같은 글을 두 형태로 넣으면 중복이 된다. 현재 4줄은 모두 `contents.ohou.se`.
+
 ## ✅ 2026-12-18 [Claude 코드] 자정 수집 '시트 링크 오류'에서 오늘의집 줄 제외 (사용자 "오늘의 집 게시글은 추가안되니까 오류로 보지마")
 - **문제:** 12-18 자정 수집 스레드의 '시트 링크 오류 4건'이 전부 오늘의집 미러링 줄이었다(6277~6280행, `contents.ohou.se/contents/card_collections/…`). 오늘의집은 원래 DB에 등록하지 않는 사이트라 매일 담당자를 헛태그한다. 12-18 실측: 시트의 오늘의집 링크는 이 4줄뿐(호스트 전부 `contents.ohou.se`), DB 등록 이력은 0건이다.
 - **수정:** `scripts/sheet_link_errors.py`에 `NOT_TRACKED_DOMAINS=("ohou.se",)`와 `is_not_tracked_site()`를 추가했다. 주소의 사이트 이름(호스트)이 ohou.se이거나 그 하위 도메인이면 최근 목록과 30일 넘은 목록 둘 다에서 뺀다. 주소 안에 글자만 섞인 다른 사이트(`?ref=ohou.se`, `notohou.se`, `ohou.se.example.com`)는 그대로 오류로 센다. 리포트 형식은 바뀌지 않는다.
