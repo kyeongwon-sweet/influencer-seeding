@@ -147,3 +147,19 @@ def is_free_by_design(channel_type: Any, account_name: Any = None,
                       project_name: Any = None, asset_name: Any = None) -> bool:
     """cost=0 이 정상인 게시물인가(True=무상, False=가격미매핑으로 확인 필요)."""
     return free_reason(channel_type, account_name, project_name, asset_name) is not None
+
+
+def no_cost_label(cost: Any, channel_type: Any, account_name: Any = None,
+                  project_name: Any = None, asset_name: Any = None) -> str:
+    """비용이 0이거나 없는 게시물의 리포트 표기.
+
+    2026-12-22 사용자 규칙 "빈칸인 것만 노티줘. 0원은 진짜 0원이야":
+      - 시트 비용 칸에 0 → '무상'(미러링·서비스면 사유까지 표시)
+      - 시트 비용 칸이 빈칸(DB NULL) → '가격미매핑' = 아직 입력 안 함
+    같은 날 시트·DB 대조: 빈칸 1줄=NULL, 0원 2,125줄=0 으로 정확히 갈린다. 위 '비용 0이 정상' 설명(09-07)의
+    'cost에는 NULL이 없어 구분 불가'는 당시 상태이고 지금은 구분된다.
+    """
+    reason = free_reason(channel_type, account_name, project_name, asset_name)
+    if reason:
+        return free_cpv_label(reason)
+    return "가격미매핑" if cost is None else "무상"

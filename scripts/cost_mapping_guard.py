@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""'가격미매핑'(유상채널인데 비용 0원) 활성 감시 — 결과 워치독.
+"""'가격미매핑'(유상채널인데 비용 빈칸) 활성 감시 — 결과 워치독.
 
 왜 만들었나 (2026-09-07):
   리포트 경고 규칙을 만들어 놓고 **그 경고가 몇 건인지는 아무도 세지 않았다.** 2026-09-03
@@ -10,8 +10,8 @@
   즉시 보이고(무상 제외 건수도 함께 찍는다), 진짜 미기입은 방치 일수로 압박한다.
 
 ⚠️ 값은 절대 바꾸지 않는다(알림 전용). 비용 정본은 연동시트 팀 입력이다.
-⚠️ cost 컬럼에는 NULL 이 없다(실측 3,534행 전부 NOT NULL) → 0 은 '미기입'과 '무상 확정'
-   공용이라 컬럼값만으로 못 가른다. 무상 판정은 channel_kind.is_free_by_design 단일 정본.
+⚠️ 2026-12-22 사용자 규칙 "빈칸인 것만 노티줘. 0원은 진짜 0원이야" — 비용이 NULL(시트 빈칸)인 글만 센다.
+   0원은 무상 확정이라 '0원 입력'으로 따로 센다(건수가 갑자기 튀면 빈칸이 0으로 채워지는 것을 의심).
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from channel_kind import free_reason
 
 STALE_DAYS = 14          # 이 일수를 넘겨 방치된 미매핑은 별도 카운트로 압박
 MAX_DETAIL = 3
+ZERO_REASON = "0원 입력"
 
 
 def _days_since(posted_at: Any, today: str) -> int | None:
@@ -36,7 +37,7 @@ def _days_since(posted_at: Any, today: str) -> int | None:
 
 
 def unmapped_cost_actives(posts, today: str) -> dict:
-    """활성 게시물 중 '가격미매핑'(유상채널·비용 0원) 집계.
+    """활성 게시물 중 '가격미매핑'(유상채널·비용 빈칸) 집계.
 
     반환: {"unmapped": [게시물…(게시일 오래된 순)], "free_by_reason": {사유: 건수}}
     제외 건수를 **사유별로** 돌려주는 이유 — 두 숫자를 같이 봐야 '데이터가 늘었나
@@ -53,6 +54,9 @@ def unmapped_cost_actives(posts, today: str) -> dict:
                              p.get("project_name"), p.get("asset_name"))
         if reason:
             by_reason[reason] = by_reason.get(reason, 0) + 1
+            continue
+        if p.get("cost") is not None:      # 시트에 0이라고 적힌 글 = 진짜 0원
+            by_reason[ZERO_REASON] = by_reason.get(ZERO_REASON, 0) + 1
             continue
         unmapped.append(p)
     unmapped.sort(key=lambda p: str(p.get("posted_at") or "9999-99-99"))
@@ -73,7 +77,7 @@ def unmapped_cost_line(agg: dict, today: str, max_detail: int = MAX_DETAIL) -> s
         + f") {p.get('url') or ''}".rstrip()
         for p in rows[:max_detail]
     )
-    line = (f"가격미매핑 활성 {len(rows)}건 — 유상채널인데 비용 0원(연동시트 비용 입력 필요): {ex}")
+    line = (f"가격미매핑 활성 {len(rows)}건 — 비용이 빈칸(연동시트 비용 입력 필요, 무료면 0): {ex}")
     if len(rows) > max_detail:
         line += f" … 외 {len(rows) - max_detail}건"
     if stale:

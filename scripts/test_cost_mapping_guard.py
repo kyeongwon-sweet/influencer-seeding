@@ -14,7 +14,7 @@ TODAY = "2026-09-07"
 
 
 def _post(**kw):
-    base = {"account_name": "테스트", "channel_type": "협찬 (인플루언서)", "cost": 0,
+    base = {"account_name": "테스트", "channel_type": "협찬 (인플루언서)", "cost": None,
             "posted_at": "2026-09-05", "ended_at": None, "url": "https://x/1"}
     base.update(kw)
     return base
@@ -41,6 +41,14 @@ def test_paid_zero_cost_is_reported_with_url():
     assert len(agg["unmapped"]) == 1
     line = unmapped_cost_line(agg, TODAY)
     assert "가격미매핑 활성 1건" in line and "https://ig/abc" in line
+
+
+def test_zero_cost_is_really_free():
+    """2026-12-22 사용자 규칙: 0원은 진짜 0원, 빈칸만 알린다."""
+    agg = unmapped_cost_actives([_post(cost=0), _post(cost=None, url="https://ig/blank")], TODAY)
+    assert [p["url"] for p in agg["unmapped"]] == ["https://ig/blank"]
+    assert agg["free_by_reason"] == {"0원 입력": 1}
+    assert unmapped_cost_line(unmapped_cost_actives([_post(cost=0)], TODAY), TODAY) is None
 
 
 def test_ended_and_paid_posts_are_excluded():

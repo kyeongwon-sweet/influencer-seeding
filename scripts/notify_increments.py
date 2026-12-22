@@ -15,7 +15,7 @@ from meta_conversion import fetch_meta_awareness, fetch_meta_conversion
 from report_message import is_kbong_product, is_report_for, report_title
 from report_recheck import blocked_summary, change_summary, needs_update, permalink, report_messages
 from datetime import date
-from channel_kind import free_cpv_label, free_reason, is_banner_channel, is_free_by_design
+from channel_kind import is_banner_channel, is_free_by_design, no_cost_label
 from db import get_client
 from kst_dates import kst_now
 
@@ -621,7 +621,7 @@ def main():
             "posted_at": str(m.get("posted_at"))[:10] if m.get("posted_at") else "",
             "channel_type": ct or "미분류",
             "is_new": False,
-            "cost": m.get("cost") or 0,
+            "cost": m.get("cost"),   # None=시트 빈칸(미입력), 0=무상 확정 — 섞지 않는다(channel_kind.no_cost_label)
             "project": (m.get("project_name") or "").strip(),
             "asset": (m.get("asset_name") or "").strip(),
             "cum": cum,
@@ -778,31 +778,29 @@ def main():
 
     # CPV(누적 조회당 비용): 채널별 Σ비용 / Σ누적조회수 (증분 있는 게시물 기준)
     #   온드미디어·위성채널은 무상 채널 → 광고비가 있어도 0으로 무시(사용자 지시).
-    cost_by_ch, cumviews_by_ch = {}, {}
+    cost_by_ch, cumviews_by_ch, unset_cost_ch = {}, {}, set()
     for it in items:
         ct = _norm_ch(it["channel_type"])
         c = 0 if ct in NO_COST_CH else (it["cost"] or 0)
         cost_by_ch[ct] = cost_by_ch.get(ct, 0) + c
+        if it["cost"] is None:
+            unset_cost_ch.add(ct)
         cumviews_by_ch[ct] = cumviews_by_ch.get(ct, 0) + (it["cum"] or 0)
 
     items.sort(key=lambda x: x["inc"], reverse=True)
 
     def f(n): return f"{n:,}"
 
+    def _ch_cost(ct):
+        """채널 합계 비용. 합이 0인데 비용이 빈칸인 글이 섞여 있으면 None(=미입력)."""
+        return cost_by_ch.get(ct, 0) or (None if ct in unset_cost_ch else 0)
+
     def _cpv(cost, views, ct, name=None, project=None, asset=None):
         # 배너는 views 자리에 도달수(reach 누적)가 들어옴 → CPV = 비용/도달수 = '도달당비용'(사용자 지시).
         # 그 외는 비용/누적조회수 = 조회당비용. 라벨은 공통 'CPV'.
         if not cost:
-            # 진짜 무상 채널: 온드미디어·위성채널·무상시딩. 그 외(협찬·바이럴)는 유상 채널이므로
-            #   cost 없으면 '무상'이 아니라 '가격미매핑'(₩0 미기입 또는 DB cost 미동기화 = 확인 필요).
-            #   (2026-09-03 수정: 협찬이 cost=0일 때 '무상'으로 오표기되던 버그.)
-            #   + 2026-09-07 사용자 승인: **미러링·서비스·무상협찬은 0원이 정상**이라 '무상'으로
-            #     표기한다(미러링=원본에 비용 / 서비스=유상계약에 얹은 추가 게시 / 무상협찬=팀 명시).
-            #     판정은 channel_kind.free_reason 단일 정본이고, 사유는 라벨에 그대로 보인다.
-            _fr = free_reason(ct, name, project, asset)
-            if _fr:
-                return free_cpv_label(_fr)
-            return "가격미매핑"
+            # 0원=무상, 빈칸(None)=가격미매핑(2026-12-22 사용자 규칙). 판정·라벨 정본은 channel_kind.no_cost_label.
+            return no_cost_label(cost, ct, name, project, asset)
         if not views:
             return "CPV -"
         return f"CPV {cost / views:,.1f}원"
@@ -902,11 +900,11 @@ def main():
             # 배너값은 '증분'만 쓴다(사용자 지시 — 누적 아님). 배너는 매일이 아니라 며칠 간격 수집이라
             #   그날 수집이 없으면 증분 0 → '당일 미수집'으로 표기(값이 0이 아니라 수집이 없던 날).
             if s > 0:
-                lines.append(f"• {_ch_label(ct)} *+{f(s)}* (도달수)  {_cpv(cost_by_ch.get(ct, 0), cumviews_by_ch.get(ct, 0), ct)}")
+                lines.append(f"• {_ch_label(ct)} *+{f(s)}* (도달수)  {_cpv(_ch_cost(ct), cumviews_by_ch.get(ct, 0), ct)}")
             else:
                 lines.append(f"• {_ital_paren(ct)}  (당일 배너 미수집)")
         else:
-            lines.append(f"• {_ch_label(ct)} *+{f(s)}*  {_cpv(cost_by_ch.get(ct, 0), cumviews_by_ch.get(ct, 0), ct)}")
+            lines.append(f"• {_ch_label(ct)} *+{f(s)}*  {_cpv(_ch_cost(ct), cumviews_by_ch.get(ct, 0), ct)}")
     # ⚠️ 미분류 경고 — 시트엔 분류돼 있어도 DB channel_type이 아직 동기화 안 되면 여기로 몰림.
     #    조용히 '미분류'로 넘어가지 않게 표면화(시트→DB 분류 동기화 지연 감지용).
     unclassified_cnt = sum(1 for it in items if _norm_ch(it["channel_type"]) == "미분류")
@@ -914,12 +912,12 @@ def main():
     if unclassified_inc > 0:
         lines.append("")
         lines.append(f"⚠️ *미분류 {unclassified_cnt}건 (+{f(unclassified_inc)})* — 시트 채널분류가 DB에 아직 반영 안 됨(시트→DB 동기화 지연). 시트에서 `♻️ 전체 다시 추가`(syncAll) 실행 후 재발송하면 각 채널로 분류됩니다.")
-    # ⚠️ 바이럴 배너 가격 미매핑 경고 — 배너는 유상인데 DB cost가 비어 CPV가 '무상'으로 둔갑하는 것 방지.
+    # ⚠️ 바이럴 배너 가격 미매핑 경고 — 비용이 '빈칸'인 배너만(0원은 진짜 0원, 2026-12-22 사용자 규칙).
     #    시트엔 가격이 있어도 DB cost 동기화가 지연되면 여기 잡힘(신규 배너에서 흔함).
     #    ⚠️ 미러링 배너는 원본에 비용이 붙어 있어 0원이 정상 → 경고에서 제외(is_free_by_design).
     banner_unmapped = [it for it in items
                        if "배너" in (it["channel_type"] or "") and "위성채널" not in (it["channel_type"] or "")
-                       and not it.get("cost")
+                       and it.get("cost") is None
                        and not is_free_by_design(it["channel_type"], it.get("name"),
                                                  it.get("project"), it.get("asset"))]
     if banner_unmapped:

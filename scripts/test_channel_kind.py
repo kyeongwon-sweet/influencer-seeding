@@ -122,5 +122,23 @@ def test_service_paren_label_is_free_by_design():
     assert free_reason("바이럴 (배너)", "오하루 (미러링)") == "미러링"
     # 괄호 밖 '서비스'는 아니다
     assert free_reason("바이럴 (영상)", "고객서비스센터") is None
-    # 단가표에 가격이 있는 일반 배너 계정은 무상이 아니다(cost=0 이면 가격미매핑 경고가 맞다)
+    # 단가표에 가격이 있는 일반 배너 계정은 무상이 아니다(사유 라벨 없음 — 0원이면 그냥 무상, 빈칸이면 가격미매핑)
     assert free_reason("바이럴 (배너)", "happy__pyeong") is None
+
+
+def test_no_cost_label_zero_is_free_blank_is_unmapped():
+    """2026-12-22 사용자 규칙 "빈칸인 것만 노티줘. 0원은 진짜 0원이야"."""
+    from channel_kind import no_cost_label
+    assert no_cost_label(0, "협찬 (인플루언서)", "단미") == "무상"
+    assert no_cost_label(None, "협찬 (인플루언서)", "단미") == "가격미매핑"
+    assert no_cost_label(0, "협찬 (인플루언서)", "이나(미러링/틱톡)") == "무상(미러링)"
+    assert no_cost_label(None, "협찬 (인플루언서)", "이나(미러링/틱톡)") == "무상(미러링)"
+    assert no_cost_label(None, "위성채널 (배너/영상)", "썰뜨기") == "무상"
+
+
+def test_report_keeps_blank_and_zero_apart():
+    """리포트가 빈칸(None)을 0으로 바꿔 버리면 미입력이 '무상'으로 숨는다."""
+    import pathlib
+    src = pathlib.Path(__file__).with_name("notify_increments.py").read_text(encoding="utf-8")
+    assert '"cost": m.get("cost"),' in src and 'm.get("cost") or 0' not in src
+    assert 'and it.get("cost") is None' in src and "_cpv(_ch_cost(ct)" in src
