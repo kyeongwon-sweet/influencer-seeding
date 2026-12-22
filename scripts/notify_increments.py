@@ -455,7 +455,7 @@ def main():
     target = os.getenv("MONITORING_DATE") or None
     strict = os.getenv("STRICT_DATE") == "1"
     # 저녁 재확인(RECHECK=1)은 이미 나간 글만 고치고 새로 보내지 않으므로 발송 창과 무관하다.
-    #   2026-12-22: 밀린 예약이 전부 여기서 조용히 끝나(실행은 '성공') 재확인이 한 번도 안 됐다.
+    #   2026-12-22: 밀린 예약(69회 중 54회)이 여기서 조용히 끝나 재확인을 못 했다(실행은 성공으로 표시).
     if os.getenv("RECHECK") != "1" and outside_report_window(strict, update_ts):
         print(f"[notify] 예약 실행이 발송 창(KST {REPORT_WINDOW_START_HOUR}시 이후) 밖({kst_now():%H:%M}) — "
               "지연된 전날 예약으로 보고 발송하지 않음(그날 12:20 예약·자가치유가 보냄)")
