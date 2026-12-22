@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { checkCronAuth } from "@/lib/cron-auth";
 import { excludeFailedGitHubLookups, resolveGitHubActionsToken } from "@/lib/github-actions-auth";
 import { notifyBot } from "@/lib/slack";
+import { decideEveningRecheck } from "@/lib/evening-recheck";
+import { dispatchRecheck, recentRecheckRuns } from "@/lib/evening-recheck-dispatch";
 import {
   WATCH_TARGETS,
   evaluateSchedules,
@@ -21,7 +23,7 @@ export const runtime = "nodejs";
  *
  * 인증: Authorization: Bearer <CRON_SECRET>.
  * GitHub 조회: PUBLIC repo라 토큰 없이 읽는다(비인증 60req/h로 충분. 비공개 전환 시 GH_TOKEN 필요).
- * 부수효과: Slack 알림뿐. DB/시트 쓰기 없음.
+ * 부수효과: Slack 알림 + 저녁(19시 이후 KST) 첫 호출에서 리포트 재확인 워크플로를 1회 깨움. DB/시트 쓰기 없음.
  */
 
 const REPO = process.env.OPS_GITHUB_REPO || "kyeongwon-sweet/influencer-seeding";
@@ -60,10 +62,35 @@ async function lastScheduleSuccess(repo: string, workflow: string): Promise<stri
   return (await latestRun(repo, workflow, "status=success&event=schedule"))?.updatedAt ?? null;
 }
 
+/**
+ * 저녁 리포트 재확인을 제시간에 깨운다 — GitHub 예약은 매일 자정을 넘겨 재확인이 한 번도 안 됐다(2026-12-22).
+ * 이 라우트는 구글 트리거가 2시간마다 부르므로 19~24시에 2~3번 기회가 있다(실패하면 다음 번이 다시 깨움).
+ * 하트비트 본업을 막지 않게 예외는 삼키되, 깨우기 실패는 알린다.
+ */
+async function ensureEveningRecheck() {
+  try {
+    const now = new Date();
+    if (decideEveningRecheck(now, null).reason === "not_evening") return { act: false, reason: "not_evening" as const };
+    const decision = decideEveningRecheck(now, await recentRecheckRuns());
+    if (!decision.act) return decision;
+    const r = await dispatchRecheck(decision.reportDate);
+    if (!r.ok) {
+      console.error("[evening-recheck] dispatch 실패", r.detail);
+      await notifyBot(`⚠️ [저녁 리포트 재확인] ${decision.reportDate} 리포트 재확인을 시작하지 못했어요 — ${r.detail}`).catch(() => {});
+    }
+    return { ...decision, dispatched: r.ok, detail: r.detail };
+  } catch (e) {
+    console.error("[evening-recheck] 예외", e);
+    return { act: false, reason: "error" as const };
+  }
+}
+
 async function handler(req: NextRequest) {
   if (checkCronAuth(req) !== "ok") {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+
+  const eveningRecheck = await ensureEveningRecheck();
 
   const last: Record<string, string | null> = {};
   const errors: string[] = [];
@@ -114,6 +141,7 @@ async function handler(req: NextRequest) {
 
   return NextResponse.json({
     ok: true,
+    eveningRecheck,
     healthy: healthy && uniqueErrors.length === 0,
     repo: REPO,
     findings,

@@ -5,6 +5,8 @@ import { resolveGitHubActionsToken } from "@/lib/github-actions-auth";
 import { formatGitHubTokenExpiryMessage, getGitHubTokenExpiryFindings } from "@/lib/github-token-expiry";
 import { notifyBot } from "@/lib/slack";
 import { countTodaySuccess } from "@/lib/audit-fallback";
+import { missedLastEvening } from "@/lib/evening-recheck";
+import { dispatchRecheck, recentRecheckRuns } from "@/lib/evening-recheck-dispatch";
 import {
   countSuccessSince,
   decideEnsure,
@@ -95,6 +97,21 @@ async function dispatchWorkflow(workflow: string): Promise<{ ok: boolean; detail
   }
 }
 
+/**
+ * 어제저녁 리포트 재확인이 실제로 돌았나(결과 감시, `set=late` 하루 1회). 안 돌았으면 지금 대신 돌리고 알린다.
+ * 저녁에 깨우는 쪽(schedule-heartbeat, 2시간 트리거)과 다른 구글 트리거라 한쪽이 멈춰도 드러난다(2026-12-22).
+ */
+async function checkLastEveningRecheck(dryRun: boolean) {
+  const check = missedLastEvening(new Date(), await recentRecheckRuns());
+  if (!check.missed || dryRun) return check;
+  const r = await dispatchRecheck(check.reportDate);
+  await notifyBot(
+    `⚠️ [저녁 리포트 재확인] 어제저녁 재확인이 돌지 않았어요(${check.reportDate} 리포트). ` +
+    (r.ok ? "지금 대신 돌렸어요." : `대신 돌리는 것도 실패했어요 — ${r.detail}`),
+  ).catch(() => {});
+  return { ...check, dispatched: r.ok, detail: r.detail };
+}
+
 async function handler(req: NextRequest) {
   if (checkCronAuth(req) !== "ok") {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -125,6 +142,7 @@ async function handler(req: NextRequest) {
   const message = tokenExpiryText ? `${text}\n${tokenExpiryText}` : text;
   const notify = late ? needsNotifyLate(actions, dryRun) : needsNotify(actions);
   if (notify || tokenExpiryFindings.length > 0) await notifyBot(message).catch(() => {});
+  const eveningRecheck = late ? await checkLastEveningRecheck(dryRun).catch(() => null) : undefined;
   const allOk = actions.every((a) => !a.act || dryRun || a.dispatched);
   return NextResponse.json({
     ok: allOk,
@@ -133,6 +151,7 @@ async function handler(req: NextRequest) {
     dryRun,
     actions,
     tokenExpiryFindings,
+    eveningRecheck,
     message,
   }, { status: allOk ? 200 : 500 });
 }

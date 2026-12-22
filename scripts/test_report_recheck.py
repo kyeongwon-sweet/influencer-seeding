@@ -88,8 +88,34 @@ def test_workflow_contract():
     """예약 재확인은 날짜 폴백 없이(STRICT_DATE) 어제 KST만, 두 제품 모두, 실패는 DM으로."""
     wf = (Path(__file__).resolve().parent.parent / ".github" / "workflows" / "report-evening-recheck.yml").read_text(encoding="utf-8")
     assert 'RECHECK: "1"' in wf and 'STRICT_DATE: "1"' in wf
-    assert "TZ=Asia/Seoul date -d 'yesterday' +%F" in wf
+    assert 'TZ=Asia/Seoul date -d "$BACK" +%F' in wf
+    # 밀려서 낮 12시 전에 시작된 예약 = 전날 저녁 회차 → 이틀 전 리포트(2026-12-22)
+    assert "BACK='yesterday'" in wf and "BACK='2 days ago'" in wf and "-lt 12" in wf
     assert "product: [jd, kbong, pbachi]" in wf
     assert '[ "${{ matrix.product }}" != "pbachi" ]' in wf   # 바치케는 2026-11-25 중단 — 예약 재확인 제외
     assert "if: failure()" in wf
     assert wf.count("- cron:") >= 2
+
+
+def test_recheck_is_not_blocked_by_send_window(monkeypatch, capsys):
+    """2026-12-22 사고: 밀린 예약이 새벽에 돌면 발송 창 장치가 재확인까지 막아 조용히 '성공'으로 끝났다."""
+    import datetime as dt
+    import notify_increments as ni
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "t")
+    monkeypatch.setenv("STRICT_DATE", "1")
+    monkeypatch.setenv("MONITORING_DATE", "2026-12-20")
+    for k in ("UPDATE_TS", "DELETE_ONLY", "DELETE_TS"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(ni, "get_client", lambda: None)
+    monkeypatch.setattr(ni, "kst_now", lambda: dt.datetime(2026, 12, 22, 4, 46))
+    monkeypatch.setattr(ni, "CHANNEL", "C1")
+    looked = []
+    monkeypatch.setattr(ni, "_channel_history", lambda *a, **k: looked.append(1) or [])
+    monkeypatch.setenv("RECHECK", "1")
+    ni.main()
+    assert looked and "발송 창" not in capsys.readouterr().out
+    # 새로 보내는 예약 실행은 지금처럼 막힌다
+    monkeypatch.delenv("RECHECK")
+    looked.clear()
+    ni.main()
+    assert not looked and "발송 창" in capsys.readouterr().out

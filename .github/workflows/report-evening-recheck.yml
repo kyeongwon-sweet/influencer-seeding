@@ -5,7 +5,10 @@ name: Report evening recheck (19:10 KST)
 #   '어제'에 기록돼 대시보드와 리포트가 갈렸다(10/27 +9,138 · 10/28 +8,494 · 11/15 +6,601).
 #   - 숫자가 같으면 아무것도 안 한다. 다르면 그 메시지를 그 자리에서 편집(chat.update, 댓글 유지) + 운영자 DM(이전→이후).
 #   - 검수 BLOCK(시트 열 밀림 등)이면 고치지 않고 운영자 DM만 — 자동 편집이 잘못된 숫자로 덮어쓰지 않게.
-#   - 재실행 안전(같으면 무동작)이라 21:40 백업 크론을 둔다(GitHub 크론 지연·드롭 대비).
+#   - 주 실행 = 구글 트리거(2026-12-22): Apps Script scheduleHeartbeat(2시간마다) → /api/ops/schedule-heartbeat 가
+#     19시 이후 첫 호출에서 product=all·날짜 명시로 깨운다. 다음 날 11:30~12:00 set=late 가 '안 돌았으면' 대신 돌리고 알린다.
+#   - 아래 GitHub 예약은 백업. 매일 자정을 넘겨 시작돼(00:26~06:16) 낮 12시 전 발송 금지 장치에 막혀 재확인이 한 번도
+#     안 됐다 → 이제 낮 12시 전에 시작되면 '전날 저녁 회차'로 보고 이틀 전 리포트를 재확인한다(재실행 안전: 같으면 무동작).
 on:
   schedule:
     - cron: "10 10 * * *"   # 19:10 KST
@@ -13,13 +16,13 @@ on:
   workflow_dispatch:
     inputs:
       date:
-        description: "재확인할 리포트 날짜(YYYY-MM-DD, 비우면 어제 KST)"
+        description: "재확인할 리포트 날짜(YYYY-MM-DD, 비우면 어제 KST — 낮 12시 전이면 이틀 전)"
         type: string
         default: ""
       product:
-        description: "수동 실행 대상(jd=쫀득바, kbong=크봉, pbachi=바치케-중단됨). 예약 실행은 쫀득바·크봉"
+        description: "수동 실행 대상(all=쫀득바+크봉, jd=쫀득바, kbong=크봉, pbachi=바치케-중단됨). 예약 실행은 쫀득바·크봉"
         type: choice
-        options: [jd, kbong, pbachi]
+        options: [jd, kbong, pbachi, all]
         default: jd
 
 jobs:
@@ -39,7 +42,7 @@ jobs:
       - name: 대상 제품 확인
         id: gate
         run: |
-          if { [ "${{ github.event_name }}" = "schedule" ] && [ "${{ matrix.product }}" != "pbachi" ]; } || [ "${{ github.event.inputs.product }}" = "${{ matrix.product }}" ]; then
+          if { { [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event.inputs.product }}" = "all" ]; } && [ "${{ matrix.product }}" != "pbachi" ]; } || [ "${{ github.event.inputs.product }}" = "${{ matrix.product }}" ]; then
             echo "run=1" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@v4
@@ -66,7 +69,9 @@ jobs:
           PYTHONUNBUFFERED: "1"
         run: |
           export MONITORING_DATE="${{ github.event.inputs.date }}"
-          [ -z "$MONITORING_DATE" ] && export MONITORING_DATE=$(TZ=Asia/Seoul date -d 'yesterday' +%F)
+          # 낮 12시 전 시작 = 밀린 전날 저녁 회차 → 그 회차의 '어제'는 이틀 전(오늘 12:20 전이라 어제 리포트는 아직 없다)
+          BACK='yesterday'; [ "$(TZ=Asia/Seoul date +%H)" -lt 12 ] && BACK='2 days ago'
+          [ -z "$MONITORING_DATE" ] && export MONITORING_DATE=$(TZ=Asia/Seoul date -d "$BACK" +%F)
           cd scripts && python notify_increments.py
       # 조용한 실패 방지: 재확인 자체가 실패하면 운영자에게 바로 알린다.
       - name: 실패 알림(운영자 DM)
