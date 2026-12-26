@@ -174,3 +174,28 @@ def test_link_key_falls_back_to_url_like_sheet_link_key():
     assert row_link_key({"url": "https://www.tiktok.com/@a/photo/7708654227169529140/"}) == "tt:7708654227169529140"
     assert row_link_key({"url": "https://youtube.com/shorts/8KnAvK4rTE0"}) == "yt:8KnAvK4rTE0"
 
+
+XMAS = "[26.12]F_I_BB초_바이럴_상시_바이럴형__.릴스_크리스마스.서민간식.한 판에 60만원 찍었다는 올해 크리스마스 케이크 근황 ㄷㄷ.X_스틱바__261223_빙과_오형선"
+
+
+def test_video_asset_typed_as_banner_has_reason():
+    # 12-26 실제: 소재명은 '.릴스'인데 시트 채널분류는 '바이럴 (배너)'(실제 글은 사진 여러 장 배너).
+    #   캡션 규칙이 배너 표시를 못 찾아 게시물 캡션이 남았는데, 경고는 '형식 변경 의심'으로만 나왔다.
+    r = row(XMAS, "와 60만원 ㄷㄷㄷ #신라호텔 #크리스마스 #스초생 #CU #편의점", ctype="바이럴 (배너)",
+            created="2026-12-24T15:14:21+00:00", url="https://www.instagram.com/p/DhVAfZ-kZP9/")
+    checked, misses = find_misses([r], date(2026, 12, 26))
+    assert checked == 1 and misses[0]["reason"] == "소재명은 릴스인데 채널분류가 배너"
+
+
+def test_banner_asset_with_video_word_in_copy_keeps_generic_reason():
+    # 배너 표시가 있으면 문구 칸 안의 '영상' 같은 낱말 때문에 지면을 영상으로 착각하지 않는다.
+    asset = "[26.12]F_I_BB초_바이럴_상시_바이럴형__.배너_고디바.영상.리뷰.X_스틱바__261223_빙과_오형선"
+    r = row(asset, "와 #편의점", ctype="바이럴 (배너)", created="2026-12-24T15:14:21+00:00")
+    _, misses = find_misses([r], date(2026, 12, 26))
+    assert misses[0]["reason"] == "소재명 규칙을 못 알아봄(파일명 형식 변경 의심)"
+
+
+def test_video_asset_typed_as_video_is_not_called_a_mismatch():
+    r = row(XMAS, "와 60만원 ㄷㄷㄷ #신라호텔", ctype="바이럴 (영상)", created="2026-12-24T15:14:21+00:00")
+    _, misses = find_misses([r], date(2026, 12, 26))
+    assert misses[0]["reason"] == "소재명 규칙을 못 알아봄(파일명 형식 변경 의심)"

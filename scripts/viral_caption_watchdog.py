@@ -106,12 +106,30 @@ def split_pending_fill(rows: list[dict], fill_at: datetime) -> tuple[list[dict],
     return ready, pending
 
 
+# 캡션 규칙(captionFromAssetName_)이 보는 지면 표시. 점(.)으로 나뉜 한 칸이 이 낱말과 똑같을 때만 표시로 본다.
+MARKER_RE = re.compile(r"(?<![^.])(배너|렉카|릴스|숏츠|쇼츠|영상)(?![^.])")
+
+
+def asset_markers(asset: str) -> set[str]:
+    """소재명에서 날짜(YYMMDD) 칸 앞에 있는 지면 표시(배너·릴스 등)."""
+    parts = asset.split("_")
+    date_idx = max((i for i, p in enumerate(parts) if DATE_TOKEN.match(p.strip())), default=len(parts))
+    return {m.group(1) for p in parts[:date_idx] for m in MARKER_RE.finditer(p.strip())}
+
+
 def miss_reason(row: dict) -> str:
     asset = nfc(row.get("asset_name"))
     caption = nfc(row.get("content_summary"))
     ctype = str(row.get("channel_type") or "")
     if ".배너_" in asset and "배너" not in ctype:
         return "소재명은 배너인데 채널분류가 영상"
+    # 반대 경우(2026-12-26): 소재명은 '.릴스'인데 채널분류가 '바이럴 (배너)'(실제 글은 사진 여러 장 배너).
+    #   배너면 캡션 규칙이 소재명에서 '배너' 표시를 찾는데 없어서 상단 카피를 못 뽑았다.
+    #   그런데 '형식 변경 의심'으로만 알려 원인을 알 수 없었다.
+    markers = asset_markers(asset)
+    video = sorted(markers - {"배너"})
+    if "배너" in ctype and video and "배너" not in markers:
+        return f"소재명은 {video[0]}인데 채널분류가 배너"
     if not caption:
         return "캡션 빈칸"
     return "소재명 규칙을 못 알아봄(파일명 형식 변경 의심)"

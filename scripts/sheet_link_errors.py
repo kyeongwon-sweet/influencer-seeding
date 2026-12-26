@@ -69,12 +69,45 @@ def sheet_date(value: Any) -> str:
         return ""
 
 
+def account_page_kind(url: str) -> str:
+    """틱톡 프로필·유튜브 채널 주소면 'tiktok'/'youtube', 아니면 ''.
+
+    서버 isAccountNonPostUrl(web/lib/url-utils.ts)과 같은 판정이다. 서버는 이런 주소를 아예 등록하지 않는다
+    (게시물이 아니라 수집도 안 되고, DB에 들어가면 시트에서 지워도 되살아남 — 2026-10-13).
+    단축링크(vt/vm, /t/)·옛 형식(m.tiktok.com/v/…)·영상 주소는 계정 주소가 아니다.
+    """
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    try:
+        u = urlsplit(raw if raw.startswith("http") else "https://" + raw)
+        host = (u.hostname or "").lower()
+    except ValueError:
+        return ""
+    host = host[4:] if host.startswith("www.") else host
+    path = u.path or ""
+    if host in ("tiktok.com", "m.tiktok.com"):
+        return "tiktok" if re.fullmatch(r"/@[^/]+/?", path) else ""
+    if host in ("youtube.com", "m.youtube.com"):
+        if post_identity(raw).startswith("yt:"):
+            return ""
+        return "youtube" if re.match(r"/(?:@[^/]+|channel/[^/]+|c/[^/]+|user/[^/]+)(?:/|$)", path) else ""
+    return ""
+
+
 def link_hint(url: str) -> str:
     u = str(url or "").strip().lower()
     if "instagram.com" in u and "/share/" in u:
         return "인스타 공유 링크 — 게시물을 열어 주소창 주소(/p/…)로 바꿔 주세요"
     if "instagram.com" in u and not re.search(r"/(?:p|reels?|tv)/[a-z0-9_-]+", u):
         return "인스타 게시물 주소 아님(프로필 등)"
+    # 2026-12-26: 류라이 6410·6411행(유튜브 채널 쇼츠 목록·틱톡 프로필)이 '지원 안 하는 사이트이거나
+    #   동기화 대기'로만 떠서, 틱톡·유튜브인데 왜 안 되는지 알 수 없었다.
+    kind = account_page_kind(url)
+    if kind == "tiktok":
+        return "틱톡 게시물 주소 아님(프로필) — 영상 주소(…/video/번호)로 바꿔 주세요"
+    if kind == "youtube":
+        return "유튜브 게시물 주소 아님(채널) — 영상 주소(/shorts/… 또는 watch?v=…)로 바꿔 주세요"
     if not re.match(r"^https?://", u):
         return "주소 형식 오류(https:// 없음)"
     return "DB 미등록 — 지원 안 하는 사이트이거나 동기화 대기"

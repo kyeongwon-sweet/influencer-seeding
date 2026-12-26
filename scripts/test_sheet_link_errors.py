@@ -1,7 +1,7 @@
 """sheet_link_errors — 연동 시트에 있는데 DB에 없는 줄(트래킹 안 됨) 판정. 예시는 2026-12 실제 시트 줄."""
 from datetime import date
 
-from sheet_link_errors import find_link_errors, is_not_tracked_site, link_hint, section_text
+from sheet_link_errors import account_page_kind, find_link_errors, is_not_tracked_site, link_hint, section_text
 
 TODAY = date(2026, 12, 2)
 HDR = ["업로드일", "게시물URL", "채널명", "채널분류", "소재명", "상품명", "비용", "누적 조회수", "증분값", "CPV",
@@ -92,3 +92,31 @@ def test_not_tracked_site_matches_the_site_name_only():
     assert not is_not_tracked_site("https://ohou.se.example.com/x")
     assert not is_not_tracked_site("https://m.cafe.daum.net/x/1")
     assert not is_not_tracked_site("")
+
+
+def test_tiktok_profile_and_youtube_channel_rows_say_why():
+    # 12-26 실제: 6410·6411행 류라이(JD딸연 협찬) — 유튜브 채널 쇼츠 목록·틱톡 프로필 주소라 서버가 등록을 막는데,
+    #   'DB 미등록 — 지원 안 하는 사이트이거나 동기화 대기'로만 떠서 틱톡·유튜브인데 왜 안 되는지 알 수 없었다.
+    rows = [HDR,
+            r("2026. 12. 24.", "https://www.youtube.com/@rairyu1756/shorts", acc="류라이", ct="유튜브/미러링", prod="JD딸연"),
+            r("2026. 12. 24.", "https://www.tiktok.com/@ryuraikj?lang=ko-KR", acc="류라이", ct="틱톡/미러링", prod="JD딸연")]
+    recent, _ = find_link_errors(rows, DB, date(2026, 12, 26))
+    assert [x["hint"].split(" — ")[0] for x in recent] == ["유튜브 게시물 주소 아님(채널)", "틱톡 게시물 주소 아님(프로필)"]
+
+
+def test_account_page_kind_matches_server_rule():
+    # web/tests/url-utils.test.ts 'isAccountNonPostUrl' 과 같은 예시 — 서버 판정과 어긋나지 않게 유지한다.
+    for u in ["https://www.tiktok.com/@sseoltteugi/", "https://www.tiktok.com/@sseoltteugi",
+              "https://youtube.com/@issuebox_x/shorts/", "https://www.youtube.com/@issuebox_x",
+              "https://www.youtube.com/channel/UC1234567890/", "https://m.youtube.com/c/somechannel/videos"]:
+        assert account_page_kind(u) != "", u
+    for u in ["https://www.tiktok.com/@a/video/7667204307820760338/", "https://www.tiktok.com/@a/photo/7667204307820760338/",
+              "https://vt.tiktok.com/ZSabc123/", "https://www.tiktok.com/t/ZTabc/",
+              "https://m.tiktok.com/v/7667204307820760338.html", "https://www.youtube.com/watch?v=7brYyMz4wZ0",
+              "https://www.youtube.com/shorts/6ronnq9uRbE/", "https://youtu.be/LQODaXCtlG8",
+              "https://www.youtube.com/live/abcdefghijk", "https://www.instagram.com/kimbbuingg/",
+              "https://x.com/punchricee/status/2071174482916671870/", ""]:
+        assert account_page_kind(u) == "", u
+    # 영상 주소인데 아직 미등록이면 예전처럼 일반 안내를 준다.
+    assert "DB 미등록" in link_hint("https://www.youtube.com/shorts/6ronnq9uRbE/")
+    assert "DB 미등록" in link_hint("https://vt.tiktok.com/ZSabc123/")
